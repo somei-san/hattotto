@@ -254,8 +254,12 @@ fn place_on_axis(anchor: f64, start: f64, len: f64, size: f64) -> f64 {
 
 // ── Arrange Notes ───────────────────────────────────────────
 
-/// Gap between notes, and between notes and the monitor edge, when arranging.
+/// Gap between notes when arranging, and between notes and the monitor edge
+/// when lining them up from the top-left (`arrange_positions`).
 const ARRANGE_GAP: f64 = 10.0;
+/// Slack for comparing logical coordinates, which come from physical pixels
+/// divided by the scale factor and can miss an exact edge by a hair.
+const ARRANGE_EPSILON: f64 = 0.5;
 /// After this many overflow layers the offset starts over, so layers never
 /// walk off the monitor.
 const ARRANGE_MAX_LAYERS: usize = 10;
@@ -316,6 +320,163 @@ pub(crate) fn arrange_positions(sizes: &[(f64, f64)], m: &Rect) -> Vec<(f64, f64
             pos
         })
         .collect()
+}
+
+/// Positions that gather every note around the focused one, `rects[focus]`,
+/// which stays where it is. Indexed like `rects`.
+///
+/// The other notes go nearest first (by their current distance to the focused
+/// note): each takes the free spot beside an already placed note (right, left,
+/// below or above, aligned to either edge or to the monitor edge, `ARRANGE_GAP`
+/// apart) that is inside
+/// monitor `m` and closest to the focused note's center, preferring the side
+/// the note is on now. Near a monitor edge the group so grows toward the free
+/// side.
+///
+/// Notes that find no free spot are stacked on the focused note (`stack_on`).
+/// When that leaves more notes overlapping than a grid built on the focused
+/// note would (`grid_around`), the grid is used instead.
+pub(crate) fn arrange_around(rects: &[Rect], focus: usize, m: &Rect) -> Vec<(f64, f64)> {
+    let f = &rects[focus];
+    let center = (f.x + f.w / 2.0, f.y + f.h / 2.0);
+    let distance = |x: f64, y: f64, w: f64, h: f64| {
+        let dx = x + w / 2.0 - center.0;
+        let dy = y + h / 2.0 - center.1;
+        dx * dx + dy * dy
+    };
+    let mut rest: Vec<usize> = (0..rects.len()).filter(|&i| i != focus).collect();
+    rest.sort_by(|&a, &b| {
+        let (p, q) = (&rects[a], &rects[b]);
+        distance(p.x, p.y, p.w, p.h)
+            .total_cmp(&distance(q.x, q.y, q.w, q.h))
+            .then(a.cmp(&b))
+    });
+
+    let mut positions: Vec<(f64, f64)> = rects.iter().map(|r| (r.x, r.y)).collect();
+    let mut placed = vec![Rect { ..*f }];
+    let mut unplaced: Vec<usize> = Vec::new();
+    for &i in &rest {
+        let (w, h) = (rects[i].w, rects[i].h);
+        let from_here = |r: &Rect| {
+            let (dx, dy) = (r.x - rects[i].x, r.y - rects[i].y);
+            dx * dx + dy * dy
+        };
+        let best = placed
+            .iter()
+            .flat_map(|p| {
+                [
+                    (p.x + p.w + ARRANGE_GAP, p.y),
+                    (p.x - w - ARRANGE_GAP, p.y),
+                    (p.x, p.y + p.h + ARRANGE_GAP),
+                    (p.x, p.y - h - ARRANGE_GAP),
+                    (p.x + p.w + ARRANGE_GAP, p.y + p.h - h),
+                    (p.x - w - ARRANGE_GAP, p.y + p.h - h),
+                    (p.x + p.w - w, p.y + p.h + ARRANGE_GAP),
+                    (p.x + p.w - w, p.y - h - ARRANGE_GAP),
+                    // Flush with the monitor edge, so the strips left between
+                    // the group and the edge are used too
+                    (m.x, p.y),
+                    (m.x + m.w - w, p.y),
+                    (p.x, m.y),
+                    (p.x, m.y + m.h - h),
+                    (m.x, p.y + p.h + ARRANGE_GAP),
+                    (m.x + m.w - w, p.y + p.h + ARRANGE_GAP),
+                    (p.x + p.w + ARRANGE_GAP, m.y),
+                    (p.x + p.w + ARRANGE_GAP, m.y + m.h - h),
+                ]
+            })
+            .map(|(x, y)| Rect { x, y, w, h })
+            .filter(|r| {
+                r.x >= m.x - ARRANGE_EPSILON
+                    && r.y >= m.y - ARRANGE_EPSILON
+                    && r.x + w <= m.x + m.w + ARRANGE_EPSILON
+                    && r.y + h <= m.y + m.h + ARRANGE_EPSILON
+            })
+            .filter(|r| !placed.iter().any(|p| too_close(r, p)))
+            // Ties (e.g. right and left of the focused note) go to the spot
+            // nearer the note's current place, so it stays on its side
+            .min_by(|a, b| {
+                distance(a.x, a.y, w, h)
+                    .total_cmp(&distance(b.x, b.y, w, h))
+                    .then(from_here(a).total_cmp(&from_here(b)))
+            });
+        match best {
+            Some(r) => {
+                positions[i] = (r.x, r.y);
+                placed.push(r);
+            }
+            None => unplaced.push(i),
+        }
+    }
+    if unplaced.is_empty() {
+        return positions;
+    }
+    let (grid, grid_overflow) = grid_around(rects, focus, &rest, m);
+    if grid_overflow < unplaced.len() {
+        return grid;
+    }
+    for (layer, &i) in unplaced.iter().enumerate() {
+        positions[i] = stack_on(f, (rects[i].w, rects[i].h), layer, m);
+    }
+    positions
+}
+
+/// Position of a note that has no free spot: on the focused note `f`, shifted
+/// down-right by `CASCADE_STEP` per `layer` (from 0), kept inside monitor `m`.
+fn stack_on(f: &Rect, (w, h): (f64, f64), layer: usize, m: &Rect) -> (f64, f64) {
+    let offset = (layer % ARRANGE_MAX_LAYERS + 1) as f64 * CASCADE_STEP;
+    (
+        (f.x + offset).min(m.x + m.w - w).max(m.x),
+        (f.y + offset).min(m.y + m.h - h).max(m.y),
+    )
+}
+
+/// Whether two notes overlap or sit closer than `ARRANGE_GAP`.
+fn too_close(a: &Rect, b: &Rect) -> bool {
+    // A little slack so notes exactly ARRANGE_GAP apart don't count
+    let gap = ARRANGE_GAP - 0.5;
+    a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap
+}
+
+/// `arrange_around`'s fallback: a grid whose cells are the size of the largest
+/// note, laid on the focused note so it keeps its own cell. The other notes
+/// (`rest`, nearest first) fill the cells inside monitor `m` nearest the
+/// focused note first; notes beyond the last cell are stacked (`stack_on`).
+/// Also returns how many notes were stacked.
+fn grid_around(rects: &[Rect], focus: usize, rest: &[usize], m: &Rect) -> (Vec<(f64, f64)>, usize) {
+    let f = &rects[focus];
+    let cell_w = rects.iter().map(|r| r.w).fold(0.0, f64::max) + ARRANGE_GAP;
+    let cell_h = rects.iter().map(|r| r.h).fold(0.0, f64::max) + ARRANGE_GAP;
+    let steps = |start: f64, origin: f64, len: f64, cell: f64| {
+        let first = ((origin - ARRANGE_EPSILON - start) / cell).ceil() as i64;
+        let last =
+            ((origin + len + ARRANGE_EPSILON - (cell - ARRANGE_GAP) - start) / cell).floor() as i64;
+        first..=last
+    };
+    let center = (f.x + cell_w / 2.0, f.y + cell_h / 2.0);
+    let mut cells: Vec<(f64, f64)> = steps(f.x, m.x, m.w, cell_w)
+        .flat_map(|kx| steps(f.y, m.y, m.h, cell_h).map(move |ky| (kx, ky)))
+        .filter(|&k| k != (0, 0))
+        .map(|(kx, ky)| (f.x + kx as f64 * cell_w, f.y + ky as f64 * cell_h))
+        .collect();
+    cells.sort_by(|a, b| {
+        let d = |c: &(f64, f64)| {
+            let (dx, dy) = (c.0 + cell_w / 2.0 - center.0, c.1 + cell_h / 2.0 - center.1);
+            dx * dx + dy * dy
+        };
+        d(a).total_cmp(&d(b))
+            .then(a.1.total_cmp(&b.1))
+            .then(a.0.total_cmp(&b.0))
+    });
+
+    let mut positions: Vec<(f64, f64)> = rects.iter().map(|r| (r.x, r.y)).collect();
+    for (k, &i) in rest.iter().enumerate() {
+        positions[i] = match cells.get(k) {
+            Some(&cell) => cell,
+            None => stack_on(f, (rects[i].w, rects[i].h), k - cells.len(), m),
+        };
+    }
+    (positions, rest.len().saturating_sub(cells.len()))
 }
 
 fn window_snapshots(app: &AppHandle) -> Vec<WindowSnapshot> {
@@ -657,17 +818,20 @@ pub(crate) fn reopen_notes(app: &AppHandle) {
     }
 }
 
-/// Gather every note into the top-left of one monitor (see `arrange_positions`).
-/// The monitor is the focused note's, or the primary one. Notes whose window
-/// was closed (⌘W) are reopened and arranged with the rest.
+/// Gather every note in one place. With a focused note, the others gather
+/// around it on its monitor (see `arrange_around`); without one, they line up
+/// from the top-left of the primary monitor (see `arrange_positions`). Notes
+/// whose window was closed (⌘W) are reopened and arranged with the rest.
 pub(crate) fn arrange_notes(app: &AppHandle) {
     let state: State<AppState> = app.state();
     // Pick the monitor before reopening closed windows: a reopened window
     // takes focus and would otherwise decide the monitor instead
     let monitors = work_area_rects(app);
-    let monitor = window_snapshots(app)
-        .iter()
-        .find(|w| w.is_note() && w.focused)
+    let focused = window_snapshots(app)
+        .into_iter()
+        .find(|w| w.is_note() && w.focused);
+    let monitor = focused
+        .as_ref()
         .and_then(|w| nearest_monitor(&Anchor::new(w, false), &monitors).copied())
         .or_else(|| primary_work_area(app));
     let Some(monitor) = monitor else {
@@ -691,12 +855,26 @@ pub(crate) fn arrange_notes(app: &AppHandle) {
     // are arranged the same way every time
     windows.sort_by(|a, b| a.label.cmp(&b.label));
     let rects = note_rects(&windows);
-    let order = arrange_order(&rects);
-    let sizes: Vec<(f64, f64)> = order.iter().map(|&i| (rects[i].w, rects[i].h)).collect();
-    let positions = arrange_positions(&sizes, &monitor);
+    let focus_index = focused.and_then(|f| windows.iter().position(|w| w.label == f.label));
+    // (index into windows, position)
+    let placements: Vec<(usize, (f64, f64))> = match focus_index {
+        Some(focus) => arrange_around(&rects, focus, &monitor)
+            .into_iter()
+            .enumerate()
+            .filter(|&(i, _)| i != focus)
+            .collect(),
+        None => {
+            let order = arrange_order(&rects);
+            let sizes: Vec<(f64, f64)> = order.iter().map(|&i| (rects[i].w, rects[i].h)).collect();
+            order
+                .into_iter()
+                .zip(arrange_positions(&sizes, &monitor))
+                .collect()
+        }
+    };
 
     let mut moved: Vec<(String, f64, f64)> = Vec::new();
-    for (&i, &(x, y)) in order.iter().zip(&positions) {
+    for (i, (x, y)) in placements {
         let label = &windows[i].label;
         if let Some(win) = app.get_webview_window(label) {
             // Only move: show() would make each note key in turn and leave
@@ -1248,5 +1426,172 @@ mod tests {
         let m = rect(-1440.0, -200.0, 1440.0, 900.0);
         let sizes = [(300.0, 200.0)];
         assert_eq!(arrange_positions(&sizes, &m), vec![(-1430.0, -190.0)]);
+    }
+
+    fn assert_apart_and_inside(rects: &[Rect], positions: &[(f64, f64)], m: &Rect) {
+        let placed: Vec<Rect> = rects
+            .iter()
+            .zip(positions)
+            .map(|(r, &(x, y))| rect(x, y, r.w, r.h))
+            .collect();
+        for (i, a) in placed.iter().enumerate() {
+            assert!(
+                a.x >= m.x && a.y >= m.y && a.x + a.w <= m.x + m.w && a.y + a.h <= m.y + m.h,
+                "note {i} at ({}, {}) is outside the monitor",
+                a.x,
+                a.y
+            );
+            for (j, b) in placed.iter().enumerate().skip(i + 1) {
+                assert!(!too_close(a, b), "notes {i} and {j} overlap");
+            }
+        }
+    }
+
+    #[test]
+    fn around_keeps_focused_note_and_others_on_their_side() {
+        let m = rect(0.0, 25.0, 1440.0, 800.0);
+        let rects = [
+            rect(1200.0, 600.0, 300.0, 200.0),
+            rect(500.0, 300.0, 300.0, 200.0),
+            rect(100.0, 100.0, 300.0, 200.0),
+        ];
+        let positions = arrange_around(&rects, 1, &m);
+        assert_eq!(positions[1], (500.0, 300.0));
+        // Both go above or below, the nearer gap; each keeps its own side
+        assert_eq!(positions[2], (500.0, 90.0));
+        assert_eq!(positions[0], (500.0, 510.0));
+    }
+
+    #[test]
+    fn around_grows_toward_free_side_at_monitor_edge() {
+        let m = rect(0.0, 0.0, 1440.0, 900.0);
+        let rects = [
+            rect(1140.0, 0.0, 300.0, 200.0),
+            rect(200.0, 600.0, 300.0, 200.0),
+        ];
+        let positions = arrange_around(&rects, 0, &m);
+        assert_eq!(positions[0], (1140.0, 0.0));
+        assert_eq!(positions[1], (1140.0, 210.0));
+    }
+
+    #[test]
+    fn around_never_overlaps_while_notes_fit() {
+        let m = rect(1440.0, 25.0, 1440.0, 875.0);
+        let rects: Vec<Rect> = (0..9)
+            .map(|i| {
+                let f = i as f64;
+                rect(
+                    1500.0 + f * 137.0,
+                    40.0 + (f * 71.0) % 600.0,
+                    200.0 + f * 15.0,
+                    150.0 + f * 10.0,
+                )
+            })
+            .collect();
+        let positions = arrange_around(&rects, 4, &m);
+        assert_eq!(positions[4], (rects[4].x, rects[4].y));
+        assert_apart_and_inside(&rects, &positions, &m);
+    }
+
+    #[test]
+    fn around_falls_back_to_grid_on_focused_note_when_packing_fails() {
+        // 4 x 3 cells of 310 x 210 fit; the focused note sits at the right edge
+        let m = rect(0.0, 25.0, 1440.0, 800.0);
+        let rects: Vec<Rect> = (0..12)
+            .map(|i| {
+                rect(
+                    60.0 + (i % 6) as f64 * 200.0,
+                    60.0 + (i / 6) as f64 * 300.0,
+                    300.0,
+                    200.0,
+                )
+            })
+            .chain([rect(1130.0, 325.0, 300.0, 200.0)])
+            .collect();
+        let focus = 12;
+        let positions = arrange_around(&rects, focus, &m);
+        assert_eq!(positions[focus], (1130.0, 325.0));
+        let mut others: Vec<(f64, f64)> = (0..focus).map(|i| positions[i]).collect();
+        others.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        let mut expected: Vec<(f64, f64)> = [200.0, 510.0, 820.0, 1130.0]
+            .into_iter()
+            .flat_map(|x| [115.0, 325.0, 535.0].map(|y| (x, y)))
+            .filter(|&c| c != (1130.0, 325.0))
+            // Pushed back inside the monitor from (1160, 355)
+            .chain([(1140.0, 355.0)])
+            .collect();
+        expected.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        assert_eq!(others, expected);
+    }
+
+    #[test]
+    fn around_with_one_large_note_keeps_packing_over_coarse_grid() {
+        // One big note makes grid cells huge; packing must not be thrown away
+        let m = rect(0.0, 0.0, 1440.0, 875.0);
+        let mut rects = vec![rect(400.0, 300.0, 600.0, 400.0)];
+        rects.extend(
+            (0..20).map(|i| rect((i % 7) as f64 * 200.0, (i / 7) as f64 * 280.0, 200.0, 150.0)),
+        );
+        let positions = arrange_around(&rects, 0, &m);
+        assert_eq!(positions[0], (400.0, 300.0));
+        // Packing leaves one note without a spot; a grid of 610 x 410 cells
+        // would have stacked 17 of them
+        let placed: Vec<Rect> = rects
+            .iter()
+            .zip(&positions)
+            .map(|(r, &(x, y))| rect(x, y, r.w, r.h))
+            .collect();
+        let crowded = (1..placed.len())
+            .filter(|&i| (0..placed.len()).any(|j| j != i && too_close(&placed[i], &placed[j])))
+            .count();
+        assert_eq!(crowded, 1, "{positions:?}");
+    }
+
+    #[test]
+    fn around_focused_note_partly_off_monitor_stays_and_others_fit_inside() {
+        let m = rect(0.0, 0.0, 1440.0, 900.0);
+        let rects = [
+            rect(-100.0, 400.0, 300.0, 200.0),
+            rect(900.0, 100.0, 300.0, 200.0),
+            rect(900.0, 700.0, 300.0, 200.0),
+        ];
+        let positions = arrange_around(&rects, 0, &m);
+        assert_eq!(positions[0], (-100.0, 400.0));
+        for p in &positions[1..] {
+            assert!(p.0 >= 0.0 && p.0 + 300.0 <= 1440.0 && p.1 >= 0.0 && p.1 + 200.0 <= 900.0);
+        }
+        let others: Vec<Rect> = positions[1..]
+            .iter()
+            .map(|&(x, y)| rect(x, y, 300.0, 200.0))
+            .collect();
+        assert!(!too_close(&others[0], &others[1]));
+        assert!(others.iter().all(|o| !too_close(o, &rects[0])));
+    }
+
+    #[test]
+    fn around_focused_note_larger_than_monitor_stacks_others_inside() {
+        let m = rect(0.0, 0.0, 800.0, 600.0);
+        let rects = [
+            rect(0.0, 0.0, 1000.0, 700.0),
+            rect(100.0, 100.0, 300.0, 200.0),
+        ];
+        let positions = arrange_around(&rects, 0, &m);
+        assert_eq!(positions[0], (0.0, 0.0));
+        assert_eq!(positions[1], (30.0, 30.0));
+    }
+
+    #[test]
+    fn around_accepts_spot_a_hair_past_the_monitor_edge() {
+        // The monitor's left edge lands a rounding error right of 0
+        let m = rect(1e-10, 0.0, 620.0, 200.0);
+        let rects = [
+            rect(310.0, 0.0, 300.0, 200.0),
+            rect(0.0, 100.0, 300.0, 200.0),
+        ];
+        let positions = arrange_around(&rects, 0, &m);
+        assert!(
+            positions[1].0.abs() < 1e-6 && positions[1].1 == 0.0,
+            "{positions:?}"
+        );
     }
 }

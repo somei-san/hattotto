@@ -114,7 +114,7 @@ HTML はマークアップと `<style>` だけを持ち、スクリプトは同�
 ### アプリメニュー
 - File: New Note (⌘N), Trash... (⌘⇧T) — ネイティブアイコン付き
 - Edit: Undo/Redo/Cut/Copy/Paste/Select All
-- View: Zoom In (⌘=) / Zoom Out (⌘-) / Reset Zoom (⌘0) / Arrange Notes（付箋を一つのモニターの左上に整列。トレイメニューにもある）
+- View: Zoom In (⌘=) / Zoom Out (⌘-) / Reset Zoom (⌘0) / Arrange Notes（操作中の付箋の周りに、無ければメインのモニターの左上に付箋を集める。トレイメニューにもある）
 
 ## ユビキタス言語
 
