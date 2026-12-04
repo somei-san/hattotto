@@ -54,6 +54,7 @@ pub fn run() {
         settings: Mutex::new(settings),
         trash: Mutex::new(trash),
         last_bring_to_front: Mutex::new(Instant::now() - std::time::Duration::from_secs(10)),
+        last_focused_note: Mutex::new(None),
         context_menu_note_id: Mutex::new(String::new()),
         context_menu_image_path: Mutex::new(None),
         data_dir,

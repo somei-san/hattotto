@@ -7,7 +7,9 @@ use crate::i18n::{self, Lang, Msg};
 use crate::image_actions;
 use crate::model::{is_valid_color_key, AppState, RecoverMutex, COLOR_DEFS};
 use crate::persistence::save_notes;
-use crate::window::{create_note_with_window, open_settings_window, open_trash_window};
+use crate::window::{
+    arrange_notes, create_note_with_window, open_settings_window, open_trash_window,
+};
 
 /// Generate a colored circle icon (16×16 RGBA) for context menu color items.
 fn color_circle(r: u8, g: u8, b: u8) -> Image<'static> {
@@ -123,6 +125,13 @@ pub(crate) fn build_context_menu(
         Some(NativeIcon::Add),
         Some("CmdOrCtrl+N"),
     )?;
+    let arrange = MenuItem::with_id(
+        app,
+        "ctx_arrange_notes",
+        i18n::text(lang, Msg::ArrangeNotes),
+        true,
+        None::<&str>,
+    )?;
     let delete = IconMenuItem::with_id_and_native_icon(
         app,
         "ctx_delete",
@@ -188,6 +197,7 @@ pub(crate) fn build_context_menu(
         &pin,
         &sep1,
         &new_note,
+        &arrange,
         &delete,
         &trash,
         &sep1b,
@@ -230,6 +240,10 @@ pub(crate) fn handle_context_menu_event(app: &AppHandle, event_id: &str) {
             // フォーカスしていない付箋を右クリックしてもフォーカスが移らない可能性が
             // ある（未確認）ため、フォーカスでは判定しない
             create_note_with_window(app, &state, Some(&win_label));
+        }
+        "ctx_arrange_notes" => {
+            // ctx_new と同じ理由で、フォーカスではなく右クリックした付箋の周りに集める
+            arrange_notes(app, Some(&win_label));
         }
         "ctx_delete" => {
             if confirm_delete_if_needed(app, &state, &note_id) {

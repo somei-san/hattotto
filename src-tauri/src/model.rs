@@ -240,6 +240,10 @@ pub struct AppState {
     pub(crate) settings: Mutex<Settings>,
     pub(crate) trash: Mutex<Vec<Note>>,
     pub(crate) last_bring_to_front: Mutex<Instant>,
+    /// 最後にユーザーが選んだ（フォーカスした）付箋ウィンドウのラベル。「付箋を整列」の
+    /// 基準に使う。メニューバーのアイコンから選ぶとアプリが前面に無く、どの付箋も
+    /// フォーカスを持たないため、そのときの代わりになる
+    pub(crate) last_focused_note: Mutex<Option<String>>,
     /// Note ID that last opened the context menu (for routing menu events)
     pub(crate) context_menu_note_id: Mutex<String>,
     /// 直近にメニューを開いた画像の相対パス（`images/...`）。画像上以外で開いた場合は `None`。

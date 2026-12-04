@@ -631,9 +631,30 @@ pub(crate) fn open_note_window(app: &AppHandle, note: &Note) {
     let note_id = note.id.clone();
     win.on_window_event(move |event| {
         if let tauri::WindowEvent::Focused(true) = event {
+            remember_focused_note(&app_handle, &note_id);
             bring_others_to_front(&app_handle, &note_id);
         }
     });
+}
+
+/// Remember the note the user focused, for `arrange_notes`. Focus that the app
+/// moves around itself is not the user's choice and is ignored: that of
+/// `bring_others_to_front` (within its cooldown) and of windows the app
+/// reopens (`mark_app_driven_focus`).
+fn remember_focused_note(app: &AppHandle, note_id: &str) {
+    let state: State<AppState> = app.state();
+    let programmatic =
+        state.last_bring_to_front.recover().elapsed() < std::time::Duration::from_millis(500);
+    if !programmatic {
+        *state.last_focused_note.recover() = Some(format!("note-{}", note_id));
+    }
+}
+
+/// Mark the focus changes about to happen as the app's own, not the user's:
+/// `remember_focused_note` skips them, and so does `bring_others_to_front`,
+/// which would only repeat them. Shares `bring_others_to_front`'s cooldown.
+fn mark_app_driven_focus(app: &AppHandle) {
+    *app.state::<AppState>().last_bring_to_front.recover() = Instant::now();
 }
 
 /// Bring all other note windows to the front when one note receives focus.
@@ -806,6 +827,7 @@ pub(crate) fn reopen_notes(app: &AppHandle) {
         }
         return;
     }
+    mark_app_driven_focus(app);
     let notes = state.notes.recover();
     for note in notes.iter() {
         if let Some(win) = app.get_webview_window(&format!("note-{}", note.id)) {
@@ -818,18 +840,31 @@ pub(crate) fn reopen_notes(app: &AppHandle) {
     }
 }
 
-/// Gather every note in one place. With a focused note, the others gather
+/// Gather every note in one place. With an anchor note (`anchor_label`, the
+/// note whose context menu was used; else the focused note; else the note last
+/// focused, as when chosen from the menu bar icon), the others gather
 /// around it on its monitor (see `arrange_around`); without one, they line up
 /// from the top-left of the primary monitor (see `arrange_positions`). Notes
 /// whose window was closed (⌘W) are reopened and arranged with the rest.
-pub(crate) fn arrange_notes(app: &AppHandle) {
+pub(crate) fn arrange_notes(app: &AppHandle, anchor_label: Option<&str>) {
     let state: State<AppState> = app.state();
     // Pick the monitor before reopening closed windows: a reopened window
     // takes focus and would otherwise decide the monitor instead
     let monitors = work_area_rects(app);
-    let focused = window_snapshots(app)
-        .into_iter()
-        .find(|w| w.is_note() && w.focused);
+    let windows = window_snapshots(app);
+    let last_focused = state.last_focused_note.recover().clone();
+    // An explicit label always names a live window (the context menu's note);
+    // if it ever didn't, the last focused note is the next best guess
+    let focused = pick_anchor(&windows, anchor_label)
+        .or_else(|| pick_anchor(&windows, last_focused.as_deref()))
+        .map(|w| w.label.clone());
+    log::info!(
+        "arrange notes: anchor={:?} (explicit={:?}, last_focused={:?})",
+        focused,
+        anchor_label,
+        last_focused
+    );
+    let focused = focused.and_then(|label| windows.into_iter().find(|w| w.label == label));
     let monitor = focused
         .as_ref()
         .and_then(|w| nearest_monitor(&Anchor::new(w, false), &monitors).copied())
@@ -839,6 +874,7 @@ pub(crate) fn arrange_notes(app: &AppHandle) {
         return;
     };
     let notes: Vec<Note> = state.notes.recover().clone();
+    mark_app_driven_focus(app);
     for note in &notes {
         if app
             .get_webview_window(&format!("note-{}", note.id))

@@ -36,7 +36,7 @@ pub(crate) fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 create_note_with_window(app, &state, None);
             }
             "tray_arrange_notes" => {
-                arrange_notes(app);
+                arrange_notes(app, None);
             }
             "settings" => {
                 open_settings_window(app, None);

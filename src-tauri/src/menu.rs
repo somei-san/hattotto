@@ -71,7 +71,7 @@ pub(crate) fn setup_app_menu(app: &AppHandle) -> tauri::Result<()> {
                 let _ = app.emit("zoom", "reset");
             }
             "arrange_notes" => {
-                arrange_notes(app);
+                arrange_notes(app, None);
             }
             "open_help" => {
                 open_settings_window(app, Some("help"));
