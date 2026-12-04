@@ -37,6 +37,7 @@ pub(crate) enum Msg {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    ArrangeNotes,
 
     TraySettingsHelp,
     TrayQuit,
@@ -89,6 +90,7 @@ pub(crate) fn text(lang: Lang, msg: Msg) -> &'static str {
         Msg::ZoomIn => ("ズームイン", "Zoom In"),
         Msg::ZoomOut => ("ズームアウト", "Zoom Out"),
         Msg::ZoomReset => ("ズームリセット", "Reset Zoom"),
+        Msg::ArrangeNotes => ("付箋を整列", "Arrange Notes"),
 
         Msg::TraySettingsHelp => ("設定 / ヘルプ", "Settings / Help"),
         Msg::TrayQuit => ("終了", "Quit"),

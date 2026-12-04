@@ -15,6 +15,7 @@ use crate::persistence::save_notes;
 // ── Monitor geometry (pure functions for testability) ────────
 
 /// Logical bounds of a monitor or window: (x, y, width, height).
+#[derive(Clone, Copy)]
 pub(crate) struct Rect {
     pub x: f64,
     pub y: f64,
@@ -249,6 +250,72 @@ fn place_on_axis(anchor: f64, start: f64, len: f64, size: f64) -> f64 {
     } else {
         (anchor - CASCADE_STEP).min(limit).max(start)
     }
+}
+
+// ── Arrange Notes ───────────────────────────────────────────
+
+/// Gap between notes, and between notes and the monitor edge, when arranging.
+const ARRANGE_GAP: f64 = 10.0;
+/// After this many overflow layers the offset starts over, so layers never
+/// walk off the monitor.
+const ARRANGE_MAX_LAYERS: usize = 10;
+
+/// The order notes are arranged in: top to bottom, then left to right by
+/// their current position, so their relative layout survives as far as it can.
+pub(crate) fn arrange_order(rects: &[Rect]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..rects.len()).collect();
+    order.sort_by(|&a, &b| {
+        rects[a]
+            .y
+            .total_cmp(&rects[b].y)
+            .then(rects[a].x.total_cmp(&rects[b].x))
+    });
+    order
+}
+
+/// Positions that gather notes of `sizes` (already in arrange order) into the
+/// top-left of monitor `m` (a work area). Each note keeps its size; notes go
+/// left to right with `ARRANGE_GAP` between them and wrap to the next row at
+/// the right edge. Notes that don't fit below the last row start a new layer
+/// from the top-left, shifted down-right by `CASCADE_STEP` so the ones
+/// underneath stay visible.
+pub(crate) fn arrange_positions(sizes: &[(f64, f64)], m: &Rect) -> Vec<(f64, f64)> {
+    let right = m.x + m.w - ARRANGE_GAP;
+    let bottom = m.y + m.h - ARRANGE_GAP;
+    let mut layer = 0;
+    let origin = |layer: usize| {
+        let offset = (layer % ARRANGE_MAX_LAYERS) as f64 * CASCADE_STEP;
+        (m.x + ARRANGE_GAP + offset, m.y + ARRANGE_GAP + offset)
+    };
+    let (mut x, mut y) = origin(layer);
+    let mut row_h: f64 = 0.0;
+    let mut row_empty = true;
+    let mut layer_empty = true;
+    sizes
+        .iter()
+        .map(|&(w, h)| {
+            if !row_empty && x + w > right {
+                x = origin(layer).0;
+                y += row_h + ARRANGE_GAP;
+                row_h = 0.0;
+                row_empty = true;
+            }
+            if !layer_empty && y + h > bottom {
+                layer += 1;
+                (x, y) = origin(layer);
+                row_h = 0.0;
+                row_empty = true;
+                layer_empty = true;
+            }
+            // A note larger than the monitor still starts inside it
+            let pos = (x.min(m.x + m.w - w).max(m.x), y.min(m.y + m.h - h).max(m.y));
+            x += w + ARRANGE_GAP;
+            row_h = row_h.max(h);
+            row_empty = false;
+            layer_empty = false;
+            pos
+        })
+        .collect()
 }
 
 fn window_snapshots(app: &AppHandle) -> Vec<WindowSnapshot> {
@@ -588,6 +655,88 @@ pub(crate) fn reopen_notes(app: &AppHandle) {
             open_note_window(app, note);
         }
     }
+}
+
+/// Gather every note into the top-left of one monitor (see `arrange_positions`).
+/// The monitor is the focused note's, or the primary one. Notes whose window
+/// was closed (⌘W) are reopened and arranged with the rest.
+pub(crate) fn arrange_notes(app: &AppHandle) {
+    let state: State<AppState> = app.state();
+    // Pick the monitor before reopening closed windows: a reopened window
+    // takes focus and would otherwise decide the monitor instead
+    let monitors = work_area_rects(app);
+    let monitor = window_snapshots(app)
+        .iter()
+        .find(|w| w.is_note() && w.focused)
+        .and_then(|w| nearest_monitor(&Anchor::new(w, false), &monitors).copied())
+        .or_else(|| primary_work_area(app));
+    let Some(monitor) = monitor else {
+        log::error!("arrange notes: no monitor found");
+        return;
+    };
+    let notes: Vec<Note> = state.notes.recover().clone();
+    for note in &notes {
+        if app
+            .get_webview_window(&format!("note-{}", note.id))
+            .is_none()
+        {
+            open_note_window(app, note);
+        }
+    }
+    let mut windows: Vec<WindowSnapshot> = window_snapshots(app)
+        .into_iter()
+        .filter(WindowSnapshot::is_note)
+        .collect();
+    // webview_windows() has no stable order: sort so notes at the same spot
+    // are arranged the same way every time
+    windows.sort_by(|a, b| a.label.cmp(&b.label));
+    let rects = note_rects(&windows);
+    let order = arrange_order(&rects);
+    let sizes: Vec<(f64, f64)> = order.iter().map(|&i| (rects[i].w, rects[i].h)).collect();
+    let positions = arrange_positions(&sizes, &monitor);
+
+    let mut moved: Vec<(String, f64, f64)> = Vec::new();
+    for (&i, &(x, y)) in order.iter().zip(&positions) {
+        let label = &windows[i].label;
+        if let Some(win) = app.get_webview_window(label) {
+            // Only move: show() would make each note key in turn and leave
+            // focus on the last one arranged
+            if let Err(e) = win.set_position(tauri::LogicalPosition::new(x, y)) {
+                log::error!("arrange notes: move {} failed: {}", label, e);
+                continue;
+            }
+            if let Some(id) = label.strip_prefix("note-") {
+                moved.push((id.to_string(), x, y));
+            }
+        }
+    }
+    // The windows also save their geometry on move, but with a debounce: save
+    // here too so the arrangement survives a quit right after it
+    let snapshot = {
+        let mut notes = state.notes.recover();
+        for (id, x, y) in &moved {
+            if let Some(n) = notes.iter_mut().find(|n| &n.id == id) {
+                (n.x, n.y) = (*x, *y);
+            }
+        }
+        notes.clone()
+    };
+    if let Err(e) = save_notes(&state, &snapshot) {
+        log::error!("save notes error: {}", e);
+    }
+}
+
+/// Logical work area of the primary monitor.
+fn primary_work_area(app: &AppHandle) -> Option<Rect> {
+    let m = app.primary_monitor().ok().flatten()?;
+    let sf = m.scale_factor();
+    let area = m.work_area();
+    Some(Rect {
+        x: area.position.x as f64 / sf,
+        y: area.position.y as f64 / sf,
+        w: area.size.width as f64 / sf,
+        h: area.size.height as f64 / sf,
+    })
 }
 
 #[cfg(test)]
@@ -1029,5 +1178,75 @@ mod tests {
             clamp_position(500.0, 500.0, &[], (0.0, 0.0)),
             (DEFAULT_POSITION.0, DEFAULT_POSITION.1)
         );
+    }
+
+    // ── arrange ──
+
+    fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    #[test]
+    fn arrange_order_is_top_to_bottom_then_left_to_right() {
+        let rects = [
+            rect(500.0, 300.0, 10.0, 10.0),
+            rect(900.0, 100.0, 10.0, 10.0),
+            rect(100.0, 300.0, 10.0, 10.0),
+            rect(100.0, 100.0, 10.0, 10.0),
+        ];
+        assert_eq!(arrange_order(&rects), vec![3, 1, 2, 0]);
+    }
+
+    #[test]
+    fn arrange_lines_notes_up_from_top_left_with_gaps() {
+        let m = rect(0.0, 25.0, 1000.0, 800.0);
+        let sizes = [(300.0, 200.0), (300.0, 250.0), (300.0, 200.0)];
+        assert_eq!(
+            arrange_positions(&sizes, &m),
+            vec![(10.0, 35.0), (320.0, 35.0), (630.0, 35.0)]
+        );
+    }
+
+    #[test]
+    fn arrange_wraps_to_next_row_below_tallest_note() {
+        let m = rect(0.0, 0.0, 700.0, 800.0);
+        let sizes = [(300.0, 200.0), (300.0, 250.0), (300.0, 200.0)];
+        assert_eq!(
+            arrange_positions(&sizes, &m),
+            vec![(10.0, 10.0), (320.0, 10.0), (10.0, 270.0)]
+        );
+    }
+
+    #[test]
+    fn arrange_starts_shifted_layer_when_monitor_is_full() {
+        let m = rect(0.0, 0.0, 650.0, 450.0);
+        let sizes = [(300.0, 200.0); 5];
+        assert_eq!(
+            arrange_positions(&sizes, &m),
+            vec![
+                (10.0, 10.0),
+                (320.0, 10.0),
+                (10.0, 220.0),
+                (320.0, 220.0),
+                (40.0, 40.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn arrange_keeps_oversized_note_inside_monitor() {
+        let m = rect(100.0, 0.0, 400.0, 300.0);
+        let sizes = [(600.0, 500.0), (200.0, 100.0)];
+        assert_eq!(
+            arrange_positions(&sizes, &m),
+            vec![(100.0, 0.0), (140.0, 40.0)]
+        );
+    }
+
+    #[test]
+    fn arrange_on_secondary_monitor_uses_its_origin() {
+        let m = rect(-1440.0, -200.0, 1440.0, 900.0);
+        let sizes = [(300.0, 200.0)];
+        assert_eq!(arrange_positions(&sizes, &m), vec![(-1430.0, -190.0)]);
     }
 }

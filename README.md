@@ -32,6 +32,7 @@ The main differences from macOS Stickies
 - 🎨 Six color themes
 - 🗑️ Trash that keeps up to 200 deleted notes for restoring
 - 🔍 Per-note zoom (⌘+ / ⌘- / ⌘0)
+- 🧲 Gather scattered notes into the top-left of one monitor (View menu / menu bar)
 - 🌐 Japanese and English UI, following the OS locale or pinned in settings
 - ⚙️ Settings for the default color, opacity, zoom for new notes, which buttons to show, delete confirmation, menu bar icon visibility and start at login
 

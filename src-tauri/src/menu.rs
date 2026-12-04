@@ -6,7 +6,9 @@ use tauri::{
 use crate::commands::{confirm_delete_if_needed, do_delete_note};
 use crate::i18n::{self, Lang, Msg};
 use crate::model::{AppState, RecoverMutex};
-use crate::window::{create_note_with_window, open_settings_window, open_trash_window};
+use crate::window::{
+    arrange_notes, create_note_with_window, open_settings_window, open_trash_window,
+};
 
 // ── App Menu ────────────────────────────────────────────────
 
@@ -67,6 +69,9 @@ pub(crate) fn setup_app_menu(app: &AppHandle) -> tauri::Result<()> {
             }
             "zoom_reset" => {
                 let _ = app.emit("zoom", "reset");
+            }
+            "arrange_notes" => {
+                arrange_notes(app);
             }
             "open_help" => {
                 open_settings_window(app, Some("help"));
@@ -213,11 +218,24 @@ fn build_menu(app: &AppHandle, lang: Lang) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         Some("CmdOrCtrl+0"),
     )?;
+    let arrange_notes_item = MenuItem::with_id(
+        app,
+        "arrange_notes",
+        i18n::text(lang, Msg::ArrangeNotes),
+        true,
+        None::<&str>,
+    )?;
     let view_submenu = Submenu::with_items(
         app,
         i18n::text(lang, Msg::MenuView),
         true,
-        &[&zoom_in_item, &zoom_out_item, &zoom_reset_item],
+        &[
+            &zoom_in_item,
+            &zoom_out_item,
+            &zoom_reset_item,
+            &PredefinedMenuItem::separator(app)?,
+            &arrange_notes_item,
+        ],
     )?;
 
     let help_item = MenuItem::with_id(
