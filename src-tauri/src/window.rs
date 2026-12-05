@@ -8,8 +8,8 @@ use tauri::{
 
 use crate::i18n::{self, Msg};
 use crate::model::{
-    clamp_opacity, clamp_zoom, is_valid_color_key, resolve_color, AppState, Note, RecoverMutex,
-    COLOR_DEFS, DEFAULT_POSITION, DEFAULT_SIZE,
+    clamp_opacity, clamp_zoom, is_valid_color_key, resolve_color_avoiding, AppState, Note,
+    RecoverMutex, COLOR_DEFS, DEFAULT_POSITION, DEFAULT_SIZE,
 };
 use crate::persistence::save_notes;
 
@@ -509,7 +509,11 @@ pub(crate) fn create_note_with_window(
         let settings = state.settings.recover();
         (settings.default_color.clone(), settings.default_zoom)
     };
-    let color = resolve_color(&default_color);
+    // "random" avoids colors already used by open notes (#119)
+    let color = {
+        let notes = state.notes.recover();
+        resolve_color_avoiding(&default_color, notes.iter().map(|n| n.color.as_str()))
+    };
     // Read the live windows rather than the saved notes: geometry is saved
     // with a debounce and may lag right after the user drags a note.
     let windows = window_snapshots(app);

@@ -31,6 +31,34 @@ pub(crate) fn resolve_color(color: &str) -> String {
     }
 }
 
+/// `resolve_color` と同じだが、`"random"` のときは使われている色を避ける。
+/// `used` に出てくる回数が最も少ない色の中から選ぶので、未使用の色があればそこから、
+/// 全色使われていれば 2 周目として使用数の少ない色から選ばれる。
+/// `COLOR_DEFS` に無いキーは数えない。
+pub(crate) fn resolve_color_avoiding<'a>(
+    color: &str,
+    used: impl IntoIterator<Item = &'a str>,
+) -> String {
+    if color != "random" {
+        return color.to_string();
+    }
+    let mut counts = [0usize; COLOR_DEFS.len()];
+    for key in used {
+        if let Some(i) = COLOR_DEFS.iter().position(|c| c.key == key) {
+            counts[i] += 1;
+        }
+    }
+    let min = counts.iter().copied().min().unwrap_or(0);
+    let candidates: Vec<&str> = COLOR_DEFS
+        .iter()
+        .zip(counts)
+        .filter(|(_, n)| *n == min)
+        .map(|(c, _)| c.key)
+        .collect();
+    use rand::seq::IndexedRandom;
+    candidates.choose(&mut rand::rng()).unwrap().to_string()
+}
+
 // ── Color Definitions ────────────────────────────────────────
 
 pub(crate) struct ColorDef {
@@ -532,6 +560,67 @@ mod tests {
             COLOR_DEFS.iter().any(|c| c.key == result),
             "resolve_color(\"random\") returned unknown key: {result}"
         );
+    }
+
+    // ── resolve_color_avoiding ──
+
+    #[test]
+    fn resolve_color_avoiding_picks_the_only_unused_color() {
+        // 6 色中 5 色が使われていれば、ランダムでも残りの 1 色に決まる
+        let used = ["yellow", "blue", "green", "pink", "purple"];
+        for _ in 0..50 {
+            assert_eq!(resolve_color_avoiding("random", used), "gray");
+        }
+    }
+
+    #[test]
+    fn resolve_color_avoiding_never_picks_a_used_color_while_unused_remain() {
+        let used = ["yellow", "blue"];
+        for _ in 0..100 {
+            let c = resolve_color_avoiding("random", used);
+            assert!(is_valid_color_key(&c), "unknown key: {c}");
+            assert!(!used.contains(&c.as_str()), "picked used color: {c}");
+        }
+    }
+
+    #[test]
+    fn resolve_color_avoiding_starts_second_round_when_all_used() {
+        // 全色使用済みなら 2 周目。使用数が最も少ない色（yellow 以外）から選ぶ
+        let used = [
+            "yellow", "yellow", "blue", "green", "pink", "purple", "gray",
+        ];
+        for _ in 0..100 {
+            let c = resolve_color_avoiding("random", used);
+            assert!(is_valid_color_key(&c), "unknown key: {c}");
+            assert_ne!(c, "yellow");
+        }
+    }
+
+    #[test]
+    fn resolve_color_avoiding_skips_every_most_used_color() {
+        // 2 周目で yellow と blue だけ 2 回ずつ使われていれば、どちらも選ばない
+        let used = [
+            "yellow", "yellow", "blue", "blue", "green", "pink", "purple", "gray",
+        ];
+        for _ in 0..100 {
+            let c = resolve_color_avoiding("random", used);
+            assert!(c != "yellow" && c != "blue", "picked most-used color: {c}");
+        }
+    }
+
+    #[test]
+    fn resolve_color_avoiding_ignores_unknown_used_keys() {
+        let used = ["bogus", "yellow", "blue", "green", "pink", "purple"];
+        for _ in 0..50 {
+            assert_eq!(resolve_color_avoiding("random", used), "gray");
+        }
+    }
+
+    #[test]
+    fn resolve_color_avoiding_passes_through_fixed_color() {
+        // 固定色の設定では使用状況に関わらずその色を使う
+        let used = ["yellow"];
+        assert_eq!(resolve_color_avoiding("yellow", used), "yellow");
     }
 
     #[test]
