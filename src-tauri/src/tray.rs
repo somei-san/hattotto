@@ -1,12 +1,14 @@
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
     AppHandle, Manager, State,
 };
 
 use crate::i18n::{self, Lang, Msg};
 use crate::model::{AppState, RecoverMutex};
-use crate::window::{arrange_notes, create_note_with_window, open_settings_window};
+use crate::window::{
+    arrange_notes, create_note_with_window, open_settings_window, open_trash_window, reopen_notes,
+};
 
 // ── System Tray ─────────────────────────────────────────────
 
@@ -35,13 +37,23 @@ pub(crate) fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 let state: State<AppState> = app.state();
                 create_note_with_window(app, &state, None);
             }
+            "tray_bring_all_to_front" => {
+                // Dock アイコンのクリックと同じ動き。⌘W で閉じた付箋も開き直す
+                reopen_notes(app);
+            }
             "tray_arrange_notes" => {
                 arrange_notes(app, None);
             }
-            "settings" => {
-                open_settings_window(app, None);
+            "tray_trash" => {
+                open_trash_window(app);
             }
-            "quit" => {
+            "tray_settings" => {
+                open_settings_window(app, Some("settings"));
+            }
+            "tray_help" => {
+                open_settings_window(app, Some("help"));
+            }
+            "tray_quit" => {
                 app.exit(0);
             }
             _ => {}
@@ -77,33 +89,29 @@ pub(crate) fn rebuild_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn build_menu(app: &AppHandle, lang: Lang) -> tauri::Result<Menu<tauri::Wry>> {
-    let new_note = MenuItem::with_id(
+    let item = |id: &str, msg: Msg, accel: Option<&str>| {
+        MenuItem::with_id(app, id, i18n::text(lang, msg), true, accel)
+    };
+    let new_note = item("tray_new_note", Msg::NewNote, Some("CmdOrCtrl+N"))?;
+    let bring_all = item("tray_bring_all_to_front", Msg::TrayBringAllToFront, None)?;
+    let arrange = item("tray_arrange_notes", Msg::ArrangeNotes, None)?;
+    let trash = item("tray_trash", Msg::MenuTrash, Some("CmdOrCtrl+Shift+T"))?;
+    let settings = item("tray_settings", Msg::MenuSettings, Some("CmdOrCtrl+,"))?;
+    let help = item("tray_help", Msg::MenuHelp, None)?;
+    let quit = item("tray_quit", Msg::TrayQuit, Some("CmdOrCtrl+Q"))?;
+    Menu::with_items(
         app,
-        "tray_new_note",
-        i18n::text(lang, Msg::NewNote),
-        true,
-        Some("CmdOrCtrl+N"),
-    )?;
-    let arrange_item = MenuItem::with_id(
-        app,
-        "tray_arrange_notes",
-        i18n::text(lang, Msg::ArrangeNotes),
-        true,
-        None::<&str>,
-    )?;
-    let settings = MenuItem::with_id(
-        app,
-        "settings",
-        i18n::text(lang, Msg::TraySettingsHelp),
-        true,
-        Some("CmdOrCtrl+,"),
-    )?;
-    let quit = MenuItem::with_id(
-        app,
-        "quit",
-        i18n::text(lang, Msg::TrayQuit),
-        true,
-        Some("CmdOrCtrl+Q"),
-    )?;
-    Menu::with_items(app, &[&new_note, &arrange_item, &settings, &quit])
+        &[
+            &new_note,
+            &bring_all,
+            &arrange,
+            &PredefinedMenuItem::separator(app)?,
+            &trash,
+            &PredefinedMenuItem::separator(app)?,
+            &settings,
+            &help,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
+    )
 }

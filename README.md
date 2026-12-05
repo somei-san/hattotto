@@ -33,6 +33,7 @@ The main differences from macOS Stickies
 - 🗑️ Trash that keeps up to 200 deleted notes for restoring
 - 🔍 Per-note zoom (⌘+ / ⌘- / ⌘0)
 - 🧲 Gather scattered notes around the focused one without overlapping (View menu / menu bar / right-click)
+- 📌 The menu bar icon offers a new note, bringing all notes to the front, arranging, the trash, settings and help
 - 🌐 Japanese and English UI, following the OS locale or pinned in settings
 - ⚙️ Settings for the default color, opacity, zoom for new notes, which buttons to show, delete confirmation, menu bar icon visibility and start at login
 
