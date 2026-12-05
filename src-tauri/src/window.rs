@@ -1,4 +1,5 @@
-use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use tauri::{
     AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, State, WebviewUrl,
@@ -914,20 +915,21 @@ pub(crate) fn arrange_notes(app: &AppHandle, anchor_label: Option<&str>) {
     };
 
     let mut moved: Vec<(String, f64, f64)> = Vec::new();
+    let mut moves: Vec<NoteMove> = Vec::new();
     for (i, (x, y)) in placements {
         let label = &windows[i].label;
         if let Some(win) = app.get_webview_window(label) {
-            // Only move: show() would make each note key in turn and leave
-            // focus on the last one arranged
-            if let Err(e) = win.set_position(tauri::LogicalPosition::new(x, y)) {
-                log::error!("arrange notes: move {} failed: {}", label, e);
-                continue;
-            }
             if let Some(id) = label.strip_prefix("note-") {
                 moved.push((id.to_string(), x, y));
             }
+            moves.push(NoteMove {
+                win,
+                from: (rects[i].x, rects[i].y),
+                to: (x, y),
+            });
         }
     }
+    animate_moves(moves);
     // The windows also save their geometry on move, but with a debounce: save
     // here too so the arrangement survives a quit right after it
     let snapshot = {
@@ -942,6 +944,108 @@ pub(crate) fn arrange_notes(app: &AppHandle, anchor_label: Option<&str>) {
     if let Err(e) = save_notes(&state, &snapshot) {
         log::error!("save notes error: {}", e);
     }
+}
+
+// ── 整列の移動 ──────────────────────────────────────────
+
+/// 付箋を整列するとき、元の位置から整列先まで動かす長さ。
+const ARRANGE_MOVE_MS: u64 = 200;
+/// 移動中に位置を刻む間隔（約 60fps）。
+const ARRANGE_FRAME: Duration = Duration::from_millis(16);
+/// 整列を続けて選んだとき、前の移動を止めるための通し番号。
+static ARRANGE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// 整列の移動を始めて `elapsed_ms` たったとき、出発点から整列先までの何割まで進んでいるか
+/// （0.0〜1.0）。最初は速く、最後はゆっくり止まる（ease-out cubic）。
+pub(crate) fn move_progress(elapsed_ms: u64, duration_ms: u64) -> f64 {
+    if duration_ms == 0 || elapsed_ms >= duration_ms {
+        return 1.0;
+    }
+    let t = elapsed_ms as f64 / duration_ms as f64;
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// `from` から `to` へ `k` 割進んだ位置。
+pub(crate) fn lerp_point(from: (f64, f64), to: (f64, f64), k: f64) -> (f64, f64) {
+    (from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k)
+}
+
+/// 整列で動かす付箋 1 枚分。位置は論理座標。
+struct NoteMove {
+    win: tauri::WebviewWindow,
+    from: (f64, f64),
+    to: (f64, f64),
+}
+
+/// 付箋を元の位置から整列先まで、`ARRANGE_MOVE_MS` かけて一斉に動かす。
+/// Tauri にはウィンドウを動かすアニメーションが無いので、別スレッドで位置を刻む。
+/// 「視差効果を減らす」がオンなら、今までどおり一度に動かす。
+/// 動かすのは位置だけ: show() はそれぞれの付箋を順にキーウィンドウにして、
+/// 最後に整列した付箋にフォーカスを残してしまう
+fn animate_moves(moves: Vec<NoteMove>) {
+    let generation = ARRANGE_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    // 失敗した付箋（移動中に閉じられた等）は、以降のコマで動かさない
+    let place = |m: &NoteMove, (x, y): (f64, f64)| match m
+        .win
+        .set_position(tauri::LogicalPosition::new(x, y))
+    {
+        Ok(()) => true,
+        Err(e) => {
+            log::error!("arrange notes: move {} failed: {}", m.win.label(), e);
+            false
+        }
+    };
+    if crate::macos_prefs::reduce_motion() {
+        for m in &moves {
+            place(m, m.to);
+        }
+        return;
+    }
+    let mut moves = moves;
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        loop {
+            // 次の整列が始まったら、その整列に任せる
+            if ARRANGE_GENERATION.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            let elapsed = start.elapsed().as_millis() as u64;
+            let k = move_progress(elapsed, ARRANGE_MOVE_MS);
+            moves.retain(|m| place(m, lerp_point(m.from, m.to, k)));
+            if k >= 1.0 || moves.is_empty() {
+                return;
+            }
+            std::thread::sleep(ARRANGE_FRAME);
+        }
+    });
+}
+
+// ── 付箋を閉じるときの動き ──────────────────────────────
+
+/// 付箋が消える動きの長さ（note.html の note-vanish と揃える）。
+const NOTE_VANISH_MS: u64 = 150;
+/// 消える動きが描き始められるまでの余裕。イベントが届いて描画されるまで数フレームかかる。
+const NOTE_VANISH_MARGIN_MS: u64 = 50;
+
+/// 付箋のウィンドウを、少し縮小しながらフェードアウトさせてから閉じる。
+/// 動きは付箋側（note.js の playVanish）が `note-vanish` を受けて描き、ここでは
+/// その長さだけ待ってから閉じる。見えていないウィンドウはすぐ閉じる
+pub(crate) fn close_note_window(app: &AppHandle, id: &str) {
+    let label = format!("note-{}", id);
+    let Some(win) = app.get_webview_window(&label) else {
+        return;
+    };
+    let visible = win.is_visible().unwrap_or(false) && !win.is_minimized().unwrap_or(false);
+    if !visible || win.emit_to(&label, "note-vanish", ()).is_err() {
+        let _ = win.close();
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(
+            NOTE_VANISH_MS + NOTE_VANISH_MARGIN_MS,
+        ));
+        let _ = win.close();
+    });
 }
 
 /// Logical work area of the primary monitor.
@@ -1632,6 +1736,44 @@ mod tests {
         assert!(
             positions[1].0.abs() < 1e-6 && positions[1].1 == 0.0,
             "{positions:?}"
+        );
+    }
+
+    // ── 整列の移動 ────────────────────────────────────────
+
+    #[test]
+    fn move_progress_starts_at_zero_and_ends_exactly_at_one() {
+        assert_eq!(move_progress(0, 200), 0.0);
+        assert_eq!(move_progress(200, 200), 1.0);
+        // 時間を過ぎても行き過ぎない
+        assert_eq!(move_progress(350, 200), 1.0);
+    }
+
+    #[test]
+    fn move_progress_slows_down_toward_the_end() {
+        // ease-out: 前半で大きく進み、後半はゆっくり止まる
+        let half = move_progress(100, 200);
+        assert!(half > 0.8 && half < 0.9, "{half}");
+        let steps: Vec<f64> = (0..=10).map(|i| move_progress(i * 20, 200)).collect();
+        let deltas: Vec<f64> = steps.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(deltas.windows(2).all(|d| d[1] <= d[0]), "{deltas:?}");
+    }
+
+    #[test]
+    fn move_progress_with_no_duration_jumps_to_the_end() {
+        assert_eq!(move_progress(0, 0), 1.0);
+    }
+
+    #[test]
+    fn lerp_point_goes_from_start_to_target() {
+        assert_eq!(
+            lerp_point((100.0, 50.0), (300.0, -50.0), 0.0),
+            (100.0, 50.0)
+        );
+        assert_eq!(lerp_point((100.0, 50.0), (300.0, -50.0), 0.5), (200.0, 0.0));
+        assert_eq!(
+            lerp_point((100.0, 50.0), (300.0, -50.0), 1.0),
+            (300.0, -50.0)
         );
     }
 }
