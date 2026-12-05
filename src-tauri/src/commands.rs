@@ -783,6 +783,7 @@ mod tests {
             settings: Mutex::new(Settings::default()),
             trash: Mutex::new(trash),
             last_bring_to_front: Mutex::new(Instant::now()),
+            last_focused_note: Mutex::new(None),
             context_menu_note_id: Mutex::new(String::new()),
             context_menu_image_path: Mutex::new(None),
             data_dir: dir.path().to_path_buf(),

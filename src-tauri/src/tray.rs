@@ -6,7 +6,7 @@ use tauri::{
 
 use crate::i18n::{self, Lang, Msg};
 use crate::model::{AppState, RecoverMutex};
-use crate::window::{create_note_with_window, open_settings_window};
+use crate::window::{arrange_notes, create_note_with_window, open_settings_window};
 
 // ── System Tray ─────────────────────────────────────────────
 
@@ -34,6 +34,9 @@ pub(crate) fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             "tray_new_note" => {
                 let state: State<AppState> = app.state();
                 create_note_with_window(app, &state, None);
+            }
+            "tray_arrange_notes" => {
+                arrange_notes(app, None);
             }
             "settings" => {
                 open_settings_window(app, None);
@@ -81,6 +84,13 @@ fn build_menu(app: &AppHandle, lang: Lang) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         Some("CmdOrCtrl+N"),
     )?;
+    let arrange_item = MenuItem::with_id(
+        app,
+        "tray_arrange_notes",
+        i18n::text(lang, Msg::ArrangeNotes),
+        true,
+        None::<&str>,
+    )?;
     let settings = MenuItem::with_id(
         app,
         "settings",
@@ -95,5 +105,5 @@ fn build_menu(app: &AppHandle, lang: Lang) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         Some("CmdOrCtrl+Q"),
     )?;
-    Menu::with_items(app, &[&new_note, &settings, &quit])
+    Menu::with_items(app, &[&new_note, &arrange_item, &settings, &quit])
 }
