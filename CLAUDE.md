@@ -116,6 +116,9 @@ HTML はマークアップと `<style>` だけを持ち、スクリプトは同�
 - Edit: Undo/Redo/Cut/Copy/Paste/Select All
 - View: Zoom In (⌘=) / Zoom Out (⌘-) / Reset Zoom (⌘0) / Arrange Notes（操作中の付箋の周りに、無ければメインのモニターの左上に付箋を集める。トレイメニューと付箋の右クリックメニューにもある）
 
+### トレイメニュー（`src-tauri/src/tray.rs`）
+- 新しい付箋 / すべての付箋を前面に（Dock クリックと同じ `reopen_notes`）/ 付箋を整列 / ゴミ箱… / 設定… / ヘルプ / 貼っとっとを終了
+
 ## ユビキタス言語
 
 コメント・識別子・ドキュメントで使う語はコード側の呼称に揃える。

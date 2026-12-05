@@ -39,7 +39,7 @@ pub(crate) enum Msg {
     ZoomReset,
     ArrangeNotes,
 
-    TraySettingsHelp,
+    TrayBringAllToFront,
     TrayQuit,
 
     SettingsWindowTitle,
@@ -92,8 +92,8 @@ pub(crate) fn text(lang: Lang, msg: Msg) -> &'static str {
         Msg::ZoomReset => ("ズームリセット", "Reset Zoom"),
         Msg::ArrangeNotes => ("付箋を整列", "Arrange Notes"),
 
-        Msg::TraySettingsHelp => ("設定 / ヘルプ", "Settings / Help"),
-        Msg::TrayQuit => ("終了", "Quit"),
+        Msg::TrayBringAllToFront => ("すべての付箋を前面に", "Bring All Notes to Front"),
+        Msg::TrayQuit => ("貼っとっとを終了", "Quit Hattotto"),
 
         Msg::SettingsWindowTitle => ("貼っとっと — 設定 / ヘルプ", "Hattotto — Settings / Help"),
         Msg::TrashWindowTitle => ("ゴミ箱", "Trash"),
