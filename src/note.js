@@ -32,8 +32,31 @@ function keepPreviewVisible(hold) {
   }, PREVIEW_IDLE_MS);
 }
 
-// 開くときもフェードインさせる
-if (isPreview) document.body.style.opacity = '0';
+// 開くときもフェードインさせる。プレビューは自前のフェード（keepPreviewVisible）を使うので、
+// 付箋の出る動き（note.html の note-hidden / note-appear）は使わない
+if (isPreview) {
+  document.body.classList.remove('note-hidden');
+  document.body.style.opacity = '0';
+}
+
+/** 本文を読み込み終えた付箋を、少し拡大しながらフェードインさせる（note.html の note-appear）。 */
+function playAppear() {
+  const body = document.body;
+  if (!body.classList.contains('note-hidden')) return;
+  const onEnd = (e) => {
+    if (e.target !== body || !e.animationName.startsWith('note-appear')) return;
+    body.removeEventListener('animationend', onEnd);
+    body.classList.remove('note-appear');
+  };
+  body.addEventListener('animationend', onEnd);
+  body.classList.replace('note-hidden', 'note-appear');
+}
+
+/** ウィンドウが閉じる直前に、少し縮小しながらフェードアウトさせる（note.html の note-vanish）。 */
+function playVanish() {
+  document.body.classList.remove('note-hidden', 'note-appear');
+  document.body.classList.add('note-vanish');
+}
 
 const noteEl    = document.getElementById('note');
 const titlebar  = document.getElementById('titlebar');
@@ -154,6 +177,8 @@ async function loadNote() {
     ]);
   } catch (e) {
     console.error('loadNote failed:', e);
+    // 読み込めなくても、付箋が見えないままにはしない
+    if (!isPreview) playAppear();
     return;
   }
   if (!note && !isPreview) {
@@ -199,6 +224,7 @@ async function loadNote() {
   // Apply per-note zoom
   currentZoom = note.zoom ?? 100;
   applyZoom(currentZoom);
+  if (!isPreview) playAppear();
   // 透明の状態を一度描画させてから表示に切り替えないと、フェードインにならない
   if (isPreview) {
     const hold = params.get('hold') === '1';
@@ -3479,6 +3505,7 @@ unlisteners.push(listen('select-all', () => {
 
 // Listen for context menu events (targeted to this window via emit_to)
 unlisteners.push(appWindow.listen('ctx-toggle-pin', () => togglePin()));
+unlisteners.push(appWindow.listen('note-vanish', () => playVanish()));
 unlisteners.push(appWindow.listen('ctx-zoom', (e) => {
   if (e.payload === 'in') changeZoom(+1);
   else if (e.payload === 'out') changeZoom(-1);

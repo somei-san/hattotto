@@ -372,9 +372,29 @@
     bottom: 3px; right: 1px;
     transform: rotate(-45deg);
   }
+
+  /* ── 付箋が出る・消えるときの動き ─────────────────────
+     ウィンドウは透明なので、中身ごとフェードさせるとウィンドウが出たり消えたりして見える。
+     出るときは本文を読み込むまで note-hidden で隠し、読み込んだら note-appear に切り替える
+     （note.js の playAppear）。消えるときは Rust が閉じる直前に送る note-vanish で
+     note-vanish を付ける（playVanish）。長さは src-tauri/src/window.rs の NOTE_VANISH_MS と揃える。
+     出終わったら transform を残さない（backwards）。body に transform が残ると
+     position: fixed の要素がビューポートでなく body を基準にしてしまう */
+  body.note-hidden { opacity: 0; }
+  body.note-appear { animation: note-appear 200ms cubic-bezier(0.215, 0.61, 0.355, 1) backwards; }
+  body.note-vanish { animation: note-vanish 150ms cubic-bezier(0.215, 0.61, 0.355, 1) forwards; }
+  @keyframes note-appear { from { opacity: 0; transform: scale(0.92); } }
+  @keyframes note-vanish { to { opacity: 0; transform: scale(0.92); } }
+  /* 「視差効果を減らす」では拡大・縮小せず、フェードだけにする */
+  @keyframes note-appear-fade { from { opacity: 0; } }
+  @keyframes note-vanish-fade { to { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    body.note-appear { animation-name: note-appear-fade; }
+    body.note-vanish { animation-name: note-vanish-fade; }
+  }
 </style>
 </head>
-<body>
+<body class="note-hidden">
   <div class="note" id="note">
     <!-- Titlebar -->
     <div class="titlebar" id="titlebar">
