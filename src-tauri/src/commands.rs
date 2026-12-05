@@ -17,8 +17,8 @@ use crate::persistence::{
     remove_image_occurrence_from_content, save_notes, save_settings, save_trash,
 };
 use crate::window::{
-    create_note_with_window, open_note_window, open_settings_window, open_trash_window,
-    show_note_preview,
+    close_note_window, create_note_with_window, open_note_window, open_settings_window,
+    open_trash_window, show_note_preview,
 };
 use crate::{menu, tray};
 
@@ -252,9 +252,7 @@ pub(crate) fn delete_note_data(state: &AppState, id: &str) -> Result<bool, Strin
 pub(crate) fn do_delete_note(id: &str, app: &AppHandle, state: &AppState) -> Result<(), String> {
     match delete_note_data(state, id) {
         Ok(_) => {
-            if let Some(win) = app.get_webview_window(&format!("note-{}", id)) {
-                let _ = win.close();
-            }
+            close_note_window(app, id);
             Ok(())
         }
         Err(e) => {
