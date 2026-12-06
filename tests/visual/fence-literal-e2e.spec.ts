@@ -234,7 +234,8 @@ test.describe("既存のコードブロックの上で ``` を打つ", () => {
     const page = await openNote({ content: CONTENT });
     await placeCaret(page, 1, 0);
     await settleSelection(page, () => page.keyboard.type("```", { delay: 10 }));
-    await settleSelection(page, () => page.keyboard.press("Home"));
+    // macOS の WebKit では Home キーが行頭へ移動しないため、raw 位置で直接置く
+    await settleSelection(page, () => placeCaret(page, 1, 0));
     await settleSelection(page, () => page.keyboard.press("Enter"));
     expect(await getContent(page)).toBe("memo\n\n```\n```\ncode\n```\n");
     expect(await codeBlockTexts(page)).toEqual(["code"]);
