@@ -105,6 +105,13 @@ let revealState = null;
 // （不変条件「非 collapsed 中は revealState は必ず null」はこちらには適用されない）。
 let hrRevealLines = new Set();
 
+// 打ちかけとみなしてフェンスに数えない素の ``` 行（#115）。collapsed キャレットが素の ``` 単独行に
+// あるあいだだけその行番号を持ち、それ以外は null。既存コードブロックの上で ``` を打った瞬間に、
+// その行が下のブロックの開きフェンスと組になって間の行がまるごとコード化するのを防ぐ。
+// 行末の Enter で閉じフェンスごと生成される（splitLineAt）。Enter せずに行を離れたら通常の
+// 読み方に戻す（見え方を保存内容と一致させる）。表示だけの状態で rawContent・undo には影響しない
+let fenceDraftLine = null;
+
 // ⌘Z/⌘⇧Z の undo/redo 履歴。loadNote() が最初の content で初期化する
 let editHistory = null;
 
@@ -249,10 +256,13 @@ function renderAll(forceReplaceLines) {
   // それらを経由せず直接 renderAll を呼ぶ経路（履歴の巻き戻し・IME 確定・画像削除後の再描画等）
   // では更新されないまま古い行番号を持ちうる（該当行の内容が変わって hr でなくなった等）。
   // 描画のたびにここで hr でない行を刈り、常に「現在 hr な行だけの集合」を保つ
+  // fenceDraftLine も同じ理由で古い行番号を持ちうる（undo/redo で行がずれた等）。打鍵時と同じ
+  // 規則で決め直す。isHrLine が isFenceLine 経由でこの値を読むため、hr の刈り込みより先に行う
+  fenceDraftLine = fenceDraftLineAt(getLines(), fenceDraftLine);
   for (const line of hrRevealLines) {
     if (!isHrLine(line)) hrRevealLines.delete(line);
   }
-  patchMarkdownView(renderMarkdown(rawContent, revealState, hrRevealLines), forceReplaceLines);
+  patchMarkdownView(renderMarkdown(rawContent, revealState, hrRevealLines, fenceDraftLine), forceReplaceLines);
   applySelectionHighlight();
 }
 
@@ -580,6 +590,8 @@ function ensureTrailingLineAfterClosedFence(lines) {
 function applyLines(lines, caretLine, caretCol, { suppressReveal = false } = {}) {
   ensureTrailingLineAfterClosedFence(lines);
   rawContent = lines.join('\n');
+  // computeRevealTarget（isFenceLine 経由）が新しい判定を見るよう、reveal より先に決める
+  fenceDraftLine = fenceDraftLineAt(lines, caretLine);
   // reveal 対象を再描画の前に確定させる（renderAll → placeCaretAtRaw を、まだ古い revealState の
   // ままの 1 回で済ませる）。selectionchange の再判定だけに任せると、reveal 境界が動き続ける位置
   // （例: リンクの URL 内で打鍵し続ける）で「一旦ずれた状態を描画 → 非同期に selectionchange で
@@ -1616,18 +1628,36 @@ function collapsedBounds(range) {
 //
 // 対応する閉じフェンスの無い ``` 行は常にリテラルのテキスト行として描画される
 // （scanFenceRanges）ため、そのままではコードブロックを作る手段が無い。この行での Enter
-// （insertParagraph、autoContinue）をコードブロック生成のトリガーとして扱う。キャレットの
-// 列は問わない: 矢印キーでこの行に入るとキャレットは行頭に落ちることが多く（WebKit は移動元の
-// 列を引き継ぐ）、行末限定にすると「Enter しても何も起きない」ように見えるため。
+// （insertParagraph、autoContinue）をコードブロック生成のトリガーとして扱う。対象は行末での
+// Enter だけで、行頭・途中の Enter は通常の行分割にする（#115。``` の前後に行を足したいときに
+// 意図せずブロックができないように）。打ちかけの ``` 行は fenceDraftLine によりリテラル行の
+// まま描画されるため、既存ブロックの上で打っても Enter までは下のブロックが崩れない。
 
-/** キャレットが、素の ``` 単独行を指しているか。isFenceEnterTarget が真の行だけ
+/** キャレットが、素の ``` 単独行の行末を指しているか。isFenceEnterTarget が真の行だけ
  * splitLineAt がコードブロック自動生成に分岐する。```js のような言語指定つきは対象外:
  * シンタックスハイライトが無い本アプリでは言語指定が機能を持たず、``` に続けて打った
  * 文字列が Enter で不可視の開きフェンス行に取り込まれると「消えた」ように見えるため
  * （言語指定つきフェンスは描画側も閉じの有無を問わず常にリテラル行として扱う）。 */
 function isFenceEnterTarget(lines, start, end) {
   if (start.line !== end.line || start.col !== end.col) return false;
-  return /^```\s*$/.test(lines[start.line]);
+  // 行末の空白はあっても素の ``` とみなす（scanFenceRanges と同じ）ため、空白の手前も行末扱い
+  return isBareFenceText(lines[start.line]) && start.col >= lines[start.line].trimEnd().length;
+}
+
+/** text が素の ``` 単独行（言語指定なし・末尾空白のみ可）か。scanFenceRanges のフェンス判定と同じ。 */
+function isBareFenceText(text) {
+  return /^```\s*$/.test(text ?? '');
+}
+
+/** キャレットが line 行にあるときの fenceDraftLine。素の ``` 行のうち、通常の読み方で閉じフェンスに
+ * なる行は対象外: 閉じていないブロックを閉じようと ``` を打ったときは、その場で閉じてよいため。 */
+function fenceDraftLineAt(lines, line) {
+  if (line == null || !isBareFenceText(lines[line])) return null;
+  for (const [open, { end }] of scanFenceRanges(lines)) {
+    if (line === end) return null;
+    if (open > line) break;
+  }
+  return line;
 }
 
 /** bounds（resolveEditableBounds の結果）の位置で行を分割する。autoContinue が真なら
@@ -2378,7 +2408,7 @@ function sameHrRevealLines(a, b) {
  * applyLines がまだ renderAll する前に reveal 対象を決めたいときに使う（DOM 依存だと直前の
  * 描画＝編集前の内容を見てしまう）。 */
 function isFenceLine(lines, line) {
-  for (const [open, { end }] of scanFenceRanges(lines)) {
+  for (const [open, { end }] of scanFenceRanges(lines, fenceDraftLine)) {
     if (line >= open && line <= end) return true;
   }
   return false;
@@ -2427,8 +2457,9 @@ function restoreNonCollapsedSelectionAfterRevealClear(sel) {
   const degenerate = !!startPoint && !!endPoint
     && startPoint.line === endPoint.line && startPoint.col === endPoint.col;
   const nextHr = degenerate ? hrRevealLines : hrLineSetFromPoints(startPoint, endPoint);
-  if (!revealState && sameHrRevealLines(nextHr, hrRevealLines)) return;
+  if (!revealState && fenceDraftLine === null && sameHrRevealLines(nextHr, hrRevealLines)) return;
   revealState = null;
+  fenceDraftLine = null;
   hrRevealLines = nextHr;
   renderAll();
   if (degenerate) return; // DOM 選択には触れない（上記コメント参照）
@@ -2471,9 +2502,10 @@ function handleSelectionChange() {
   }
   if (!inMdView) {
     // 選択が mdView の外にある（mdView 外の選択変化で誤って reveal を組み立てないためのガードも兼ねる）
-    if (revealState || hrRevealLines.size > 0) {
+    if (revealState || hrRevealLines.size > 0 || fenceDraftLine !== null) {
       revealState = null;
       hrRevealLines = new Set();
+      fenceDraftLine = null;
       renderAll();
     }
     return;
@@ -2482,9 +2514,16 @@ function handleSelectionChange() {
   // 現在の DOM（＝現在の revealState）を基準にキャレットの raw 位置を求めてから、
   // その raw 位置に対する新しい reveal 対象・hr の生表示対象を決める
   const point = resolveSelectionPoint(range.startContainer, range.startOffset, false);
+  // キャレット移動では打ちかけの ``` 行を維持するか外すかだけを決め、新しくは作らない
+  // （作るのは打鍵＝applyLines だけ）。移動で作ると、空のコードブロックへ入れたキャレットが
+  // 開きフェンスの行に解決されたときに、そのブロックを崩してしまう
+  const nextDraft = point && point.line === fenceDraftLine ? fenceDraftLineAt(getLines(), point.line) : null;
+  // computeRevealTarget（isFenceLine 経由）が新しい判定を見るよう、先に差し替えてから求める
+  const prevDraft = fenceDraftLine;
+  fenceDraftLine = nextDraft;
   const next = point ? computeRevealTarget(point.line, point.col) : null;
   const nextHr = hrLineSetFromPoints(point);
-  if (sameReveal(next, revealState) && sameHrRevealLines(nextHr, hrRevealLines)) return;
+  if (nextDraft === prevDraft && sameReveal(next, revealState) && sameHrRevealLines(nextHr, hrRevealLines)) return;
   revealState = next;
   hrRevealLines = nextHr;
   renderAll();
@@ -2497,9 +2536,10 @@ function handleSelectionChange() {
 // 差し替えてしまうため介入しない（compositionend が来るまで待つ）
 mdView.addEventListener('blur', () => {
   if (composing) return;
-  if (!revealState && hrRevealLines.size === 0) return;
+  if (!revealState && hrRevealLines.size === 0 && fenceDraftLine === null) return;
   revealState = null;
   hrRevealLines = new Set();
+  fenceDraftLine = null;
   renderAll();
 });
 

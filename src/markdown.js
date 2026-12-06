@@ -499,14 +499,19 @@ function inlineSegments(raw, reveal) {
  *
  * 対応する閉じフェンスの無い開きフェンスはコードブロック化せず、常にリテラルのテキスト行として
  * 扱う（範囲に含めない）。
+ *
+ * draftLine を渡すと、その行は素の ``` でもフェンスとして数えない（開きにも閉じにもしない）。
+ * キャレットが乗っている打ちかけの ``` 行を、下にある既存ブロックの開きフェンスと組にして
+ * しまわないために note.js が使う（#115）。
  */
-function scanFenceRanges(lines) {
+function scanFenceRanges(lines, draftLine = null) {
   const ranges = new Map();
+  const isFence = (i) => i !== draftLine && /^```\s*$/.test(lines[i]);
   for (let i = 0; i < lines.length; i++) {
-    if (!/^```\s*$/.test(lines[i])) continue;
+    if (!isFence(i)) continue;
     let closeIdx = -1;
     for (let k = i + 1; k < lines.length; k++) {
-      if (/^```\s*$/.test(lines[k])) { closeIdx = k; break; }
+      if (isFence(k)) { closeIdx = k; break; }
     }
     if (closeIdx !== -1) {
       ranges.set(i, { end: closeIdx, closed: true });
@@ -598,8 +603,10 @@ function renderInline(text, revealRange) {
  *   として表示する行番号の集合。<hr> は contenteditable の着地点を持たないため、選択の
  *   anchor/focus がその行に乗っているあいだだけ描画を切り替える（note.js 側の管理）。
  *   reveal と違い、この集合は非 collapsed 選択の間も両端点ぶん複数行を保持できる。
+ * @param {number | null} [fenceDraftLine] 打ちかけとみなしてフェンスに数えない素の ``` 行
+ *   （scanFenceRanges の draftLine 参照）。リテラルのテキスト行として描画される。
  */
-function renderMarkdown(text, reveal, hrRevealLines) {
+function renderMarkdown(text, reveal, hrRevealLines, fenceDraftLine = null) {
   if (!text) {
     // window.I18N を読み込まずに renderMarkdown 単体を呼ぶ場面（テスト・node 環境等）でも壊れないようフォールバックする
     const placeholder = (typeof window !== 'undefined' && window.I18N) ? window.I18N.t('notePlaceholder') : 'メモを入力…';
@@ -611,7 +618,7 @@ function renderMarkdown(text, reveal, hrRevealLines) {
   // Normalize non-breaking spaces (contenteditable often inserts \u00A0)
   const lines = text.replace(/\u00A0/g, ' ').split('\n');
   const result = [];
-  const fenceRanges = scanFenceRanges(lines);
+  const fenceRanges = scanFenceRanges(lines, fenceDraftLine);
   const orderedCounters = {}; // track counters per indent level
   let lastOrderedLevel = -1;
   for (let i = 0; i < lines.length; i++) {
