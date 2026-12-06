@@ -1,4 +1,5 @@
-import { test, expect, placeCaret, getContent, commitHistory } from "./fixtures";
+import { test, expect, placeCaret, getContent, commitHistory, settleSelection } from "./fixtures";
+import type { Page } from "@playwright/test";
 
 // 閉じられていない開きフェンス（```）の扱い:
 //   - 対応する閉じフェンスが無い開きフェンスは、下の内容に関わらず常にリテラルのテキスト行
@@ -107,7 +108,7 @@ test.describe("閉じフェンスが最終行になったときの空行自動�
 
 // リテラルの ``` 行での Enter による空コードブロック生成:
 // 対応する閉じフェンスの無いリテラル行はそのままでは入力できるコードブロックにならないため、
-// この行での Enter（キャレットの列は問わない）を生成のトリガーにする。トリガーは素の ```
+// この行の行末での Enter を生成のトリガーにする。トリガーは素の ```
 // 単独行のみで、```js のような言語指定つきは対象外（シンタックスハイライトが無く言語指定に
 // 機能が無いため、``` に続けて打った文字列を不可視の開きフェンス行へ取り込まない）。
 test.describe("リテラルの ``` 行での Enter によるコードブロック生成", () => {
@@ -162,20 +163,97 @@ test.describe("リテラルの ``` 行での Enter によるコードブロッ�
     expect(await getContent(page)).toBe("```\ncode\n\n```\n");
   });
 
-  test("``` 行の行頭（行末でない）での Enter でも生成される（矢印キーで入ると行頭に落ちるため）", async ({ openNote }) => {
+  // 生成は行末での Enter に限る（#115）。行頭・途中の Enter は通常の行分割になる
+  test("``` 行の行頭での Enter は生成せず、通常の行分割になる", async ({ openNote }) => {
     const page = await openNote({ content: "```" });
     await placeCaret(page, 0, 0);
     await page.keyboard.press("Enter");
-    await page.keyboard.type("code", { delay: 10 });
-    expect(await getContent(page)).toBe("```\ncode\n```\n");
+    expect(await getContent(page)).toBe("\n```");
   });
 
-  test("``` 行の途中での Enter でも生成される（キャレットの列は問わない）", async ({ openNote }) => {
+  test("``` 行の途中での Enter は生成せず、通常の行分割になる", async ({ openNote }) => {
     const page = await openNote({ content: "```" });
     await placeCaret(page, 0, 1); // 1 文字目と 2 文字目の間
     await page.keyboard.press("Enter");
-    expect(await getContent(page)).toBe("```\n\n```\n");
+    expect(await getContent(page)).toBe("`\n``");
     const isCodeBlock = await page.evaluate(() => document.querySelector("#markdown-view pre.md-codeblock") != null);
-    expect(isCodeBlock).toBe(true);
+    expect(isCodeBlock).toBe(false);
+  });
+});
+
+// 既存のコードブロックの上で ``` を打つ（#115）:
+// 素の ``` 単独行にキャレットがある間は、その行を打ちかけとみなしてフェンスとして扱わない。
+// そうしないと、打った瞬間に下の既存ブロックの開きフェンスと組になり、間の行がまるごと
+// コードになって下のブロックが崩れる。行末の Enter で閉じフェンスごと生成すれば崩れない。
+// Enter せずに行を離れた場合は通常の読み方に戻る（見え方を保存内容と常に一致させるため）。
+async function codeBlockTexts(page: Page) {
+  return page.evaluate(() => Array.from(document.querySelectorAll("#markdown-view pre.md-codeblock")).map((el) => el.textContent));
+}
+
+test.describe("既存のコードブロックの上で ``` を打つ", () => {
+  const CONTENT = "memo\n\n```\ncode\n```\n";
+
+  test("キャレットが ``` 行にある間は、下のコードブロックが崩れない", async ({ openNote }) => {
+    const page = await openNote({ content: CONTENT });
+    await placeCaret(page, 1, 0);
+    await settleSelection(page, () => page.keyboard.type("```", { delay: 10 }));
+    expect(await getContent(page)).toBe("memo\n```\n```\ncode\n```\n");
+    expect(await codeBlockTexts(page)).toEqual(["code"]);
+    const lineTexts = await page.evaluate(() => Array.from(document.querySelectorAll("#markdown-view [data-line]")).map((el) => el.textContent));
+    expect(lineTexts).toEqual(["memo", "```", "code", ""]);
+  });
+
+  test("その行の行末で Enter すると空のコードブロックが生成され、下のブロックもそのまま", async ({ openNote }) => {
+    const page = await openNote({ content: CONTENT });
+    await placeCaret(page, 1, 0);
+    await settleSelection(page, () => page.keyboard.type("```", { delay: 10 }));
+    await settleSelection(page, () => page.keyboard.press("Enter"));
+    await page.keyboard.type("new", { delay: 10 });
+    expect(await getContent(page)).toBe("memo\n```\nnew\n```\n```\ncode\n```\n");
+    expect(await codeBlockTexts(page)).toEqual(["new", "code"]);
+  });
+
+  test("Enter せずに別の行へ移ると、通常の読み方に戻る", async ({ openNote }) => {
+    const page = await openNote({ content: CONTENT });
+    await placeCaret(page, 1, 0);
+    await settleSelection(page, () => page.keyboard.type("```", { delay: 10 }));
+    await settleSelection(page, () => placeCaret(page, 0, 0));
+    // 打った ``` と既存の開きフェンスが組になり、空のコードブロックになる（保存内容どおりの見え方）
+    expect(await codeBlockTexts(page)).toEqual([""]);
+  });
+
+  test("閉じていないブロックを閉じる ``` は、打った時点で閉じる", async ({ openNote }) => {
+    const page = await openNote({ content: "```\ncode\n" });
+    await placeCaret(page, 2, 0);
+    await settleSelection(page, () => page.keyboard.type("```", { delay: 10 }));
+    expect(await getContent(page)).toBe("```\ncode\n```\n");
+    expect(await codeBlockTexts(page)).toEqual(["code"]);
+  });
+
+  test("行頭の Enter で ``` 行を下へ送っても、下のブロックは崩れない", async ({ openNote }) => {
+    const page = await openNote({ content: CONTENT });
+    await placeCaret(page, 1, 0);
+    await settleSelection(page, () => page.keyboard.type("```", { delay: 10 }));
+    await settleSelection(page, () => page.keyboard.press("Home"));
+    await settleSelection(page, () => page.keyboard.press("Enter"));
+    expect(await getContent(page)).toBe("memo\n\n```\n```\ncode\n```\n");
+    expect(await codeBlockTexts(page)).toEqual(["code"]);
+  });
+
+  test("``` を打った直後の undo で、下のブロックが崩れない", async ({ openNote }) => {
+    const page = await openNote({ content: CONTENT });
+    await placeCaret(page, 1, 0);
+    await settleSelection(page, () => page.keyboard.type("```", { delay: 10 }));
+    await settleSelection(page, () => page.keyboard.press("Enter"));
+    await commitHistory(page);
+    await page.evaluate(() => (window as unknown as { performUndo(): void }).performUndo());
+    expect(await codeBlockTexts(page)).toEqual(["code"]);
+  });
+
+  test("既存の空のコードブロックにキャレットを入れても、そのブロックは崩れない", async ({ openNote }) => {
+    const page = await openNote({ content: "```\n```\n```\ncode\n```\n" });
+    expect(await codeBlockTexts(page)).toEqual(["", "code"]);
+    await settleSelection(page, () => placeCaret(page, 1, 0));
+    expect(await codeBlockTexts(page)).toEqual(["", "code"]);
   });
 });

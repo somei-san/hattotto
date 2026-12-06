@@ -145,3 +145,35 @@ describe("scanFenceRanges", () => {
     assert.equal(ranges.size, 1);
   });
 });
+
+// draftLine（#115）: キャレットが乗っている打ちかけの ``` 行をフェンスとして数えない
+describe("scanFenceRanges with draftLine", () => {
+  const LINES = ["memo", "```", "```", "code", "```"];
+
+  test("without draftLine, a new ``` above a block pairs with the block's opening fence", () => {
+    const ranges = scanFenceRanges(LINES);
+    assert.deepEqual([...ranges], [[1, { end: 2, closed: true }]]);
+  });
+
+  test("draftLine on the new ``` keeps the existing block intact", () => {
+    const ranges = scanFenceRanges(LINES, 1);
+    assert.deepEqual([...ranges], [[2, { end: 4, closed: true }]]);
+  });
+
+  test("draftLine on a closing fence leaves the block unclosed (literal)", () => {
+    const ranges = scanFenceRanges(["```", "code", "```"], 2);
+    assert.equal(ranges.size, 0);
+  });
+
+  test("draftLine of null, out of range, or on a non-fence line changes nothing", () => {
+    for (const draft of [null, 99, 3]) {
+      assert.deepEqual([...scanFenceRanges(LINES, draft)], [...scanFenceRanges(LINES)]);
+    }
+  });
+
+  test("renderMarkdown renders the draft line as a literal line and keeps the block below", () => {
+    const html = renderMarkdown(LINES.join("\n"), null, null, 1);
+    assert.equal((html.match(/<pre class="md-codeblock"/g) || []).length, 1);
+    assert.match(html, /<pre class="md-codeblock" data-line="2" data-line-end="4"><code>code<\/code><\/pre>/);
+  });
+});
