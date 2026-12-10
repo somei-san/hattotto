@@ -3084,6 +3084,19 @@ async function pasteImageAtCaret(file, bounds) {
   applyResolvedPaste(bounds, snapshot, `![${alt}](${relPath})\n`);
 }
 
+/** URL ペーストでリンクにする範囲。単一行選択だけが対象で、行またぎなら null。
+ * resolveSelectionBounds は内容の先頭から始まる選択を行頭（インデント・行頭マーカー込み）まで
+ * 広げる（コピーでマーカーごと取るため）が、マーカーは描画に出ないので、そのままリンク化すると
+ * 見えていない `- ` 等までラベルに入り `[- item](url)` で行の構造が壊れる（#131）。開始端を
+ * マーカーの後ろへ詰め、見た目の選択とリンクの範囲を揃える。フェンス内容行は raw がそのまま
+ * 見えているので詰めない（lineStartColumn が 0 を返す）。詰めた結果ラベルが空なら null。 */
+function linkLabelBounds(bounds) {
+  if (bounds.start.line !== bounds.end.line) return null;
+  const startCol = Math.max(bounds.start.col, lineStartColumn(bounds.start.line));
+  if (startCol >= bounds.end.col) return null;
+  return { start: { line: bounds.start.line, col: startCol }, end: bounds.end };
+}
+
 /**
  * paste イベントの内容を bounds（resolveEditableBounds の結果）へ合流させる。優先順位:
  * 1) 単一行選択 + プレーンテキストが裸 URL → `[選択テキスト](URL)` のリンク化
@@ -3095,12 +3108,11 @@ async function pasteImageAtCaret(file, bounds) {
  */
 function handlePaste(bounds, clipboardData) {
   const text = clipboardData.getData('text/plain');
-  const label = bounds.start.line === bounds.end.line
-    ? getLines()[bounds.start.line].slice(bounds.start.col, bounds.end.col)
-    : '';
   const url = text.trim();
-  if (label && /^https?:\/\/\S+$/.test(url) && !url.includes(')')) {
-    commitSelectionReplacement(bounds, `[${sanitizeAltText(label)}](${url})`);
+  const linkBounds = /^https?:\/\/\S+$/.test(url) && !url.includes(')') ? linkLabelBounds(bounds) : null;
+  if (linkBounds) {
+    const label = getLines()[linkBounds.start.line].slice(linkBounds.start.col, linkBounds.end.col);
+    commitSelectionReplacement(linkBounds, `[${sanitizeAltText(label)}](${url})`);
     return;
   }
   if (!text) {

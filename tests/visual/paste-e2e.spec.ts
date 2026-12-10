@@ -1,4 +1,4 @@
-import { test, expect, enterEdit, getContent, getCaretPosition, injectNoteMock, placeCaret } from "./fixtures";
+import { test, expect, enterEdit, getContent, getCaretPosition, injectNoteMock, placeCaret, selectMarkdownRange } from "./fixtures";
 
 function dispatchPaste(page: import("@playwright/test").Page, plain: string, html?: string) {
   return page.evaluate(([p, h]) => {
@@ -62,6 +62,65 @@ test.describe("ペースト処理", () => {
 
     expect(await getContent(page)).toBe("[multi line text](https://example.com/page)");
   });
+
+  // #131: 行頭マーカーは描画に出ない（箇条書きの黒丸・見出しの文字サイズ等で表される）ため、
+  // 見た目で内容の先頭から選択すると resolveSelectionBounds は行頭（マーカー込み）まで広げる。
+  // リンク化ではそのままだとマーカーまでラベルに入り、`[- item](url)` で行の構造が壊れる。
+  // ラベルは見えている選択（マーカーの後ろ）だけにする
+  for (const [kind, line, marker] of [
+    ["箇条書き", "- item text", "- "],
+    ["ネストした箇条書き", "  * item text", "  * "],
+    ["番号付きリスト", "1. item text", "1. "],
+    ["チェックボックス", "- [ ] item text", "- [ ] "],
+    ["見出し", "## item text", "## "],
+    ["引用", "> item text", "> "],
+  ] as const) {
+    test(`${kind}の内容を先頭から選択 + URLペースト → マーカーはリンクの外に残る`, async ({ openNote }) => {
+      const page = await openNote({ content: `first\n${line}\nlast` });
+      await enterEdit(page);
+      // 番号付きリストだけは表示用の連番（"1. "）が DOM の可視テキストに入るので、その後ろから選ぶ
+      await selectMarkdownRange(page, 1, kind === "番号付きリスト" ? "1. ".length : 0, 1, 100);
+
+      await dispatchPaste(page, "https://example.com/page");
+
+      expect(await getContent(page)).toBe(`first\n${marker}[item text](https://example.com/page)\nlast`);
+    });
+  }
+
+  test("箇条書きの内容を先頭から途中まで選択 + URLペースト → 選択した部分だけがリンクになる", async ({ openNote }) => {
+    const page = await openNote({ content: "- item text" });
+    await enterEdit(page);
+    await selectMarkdownRange(page, 0, 0, 0, "item".length);
+
+    await dispatchPaste(page, "https://example.com/page");
+
+    expect(await getContent(page)).toBe("- [item](https://example.com/page) text");
+  });
+
+  test("箇条書きの内容を先頭から選択 + URLペースト → キャレットはリンクの直後に置かれる", async ({ openNote }) => {
+    const page = await openNote({ content: "- item" });
+    await enterEdit(page);
+    await selectMarkdownRange(page, 0, 0, 0, 100);
+
+    await dispatchPaste(page, "https://example.com/page");
+
+    const content = "- [item](https://example.com/page)";
+    expect(await getContent(page)).toBe(content);
+    expect(await getCaretPosition(page)).toEqual({ line: 0, col: content.length });
+  });
+
+  for (const codeLine of ["- foo", "  foo"]) {
+    // 内容行が 1 行だけだとブロック全体の選択としてフェンスごと広がる（expandCodeBlockFences）ので、2 行目を置く
+    test(`コードブロック内の "${codeLine}" 行を全選択 + URLペースト → 見えている文字がすべてラベルに入る`, async ({ openNote }) => {
+      const page = await openNote({ content: `\`\`\`\n${codeLine}\nbar\n\`\`\`\ntail` });
+      await enterEdit(page);
+      await selectMarkdownRange(page, 0, 0, 0, codeLine.length);
+
+      await dispatchPaste(page, "https://example.com/page");
+
+      expect(await getContent(page)).toBe(`\`\`\`\n[${codeLine}](https://example.com/page)\nbar\n\`\`\`\ntail`);
+    });
+  }
 
   test("複数行の箇条書きペースト → 自動継続が発動せずそのまま挿入", async ({ openNote }) => {
     const page = await openNote({ content: "" });
