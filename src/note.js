@@ -3494,10 +3494,14 @@ newBtn.addEventListener('click', () => {
   fireInvoke('create_note', undefined, I18N.t('toastCreateFailed'));
 });
 
-document.getElementById('btn-delete').addEventListener('click', async () => {
+/** 付箋をゴミ箱へ移す（削除ボタンと ⌘W で共通）。確認ダイアログを出すかは Rust 側が設定で決める。
+ * 入力中のデバウンスされた本文を先に保存し、ゴミ箱に入るコピーに最新の内容が載るようにする */
+async function deleteThisNote() {
   await flushContent();
   fireInvoke('delete_note', { id: noteId }, I18N.t('toastDeleteFailed'));
-});
+}
+
+document.getElementById('btn-delete').addEventListener('click', deleteThisNote);
 
 colorBtn.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -3696,12 +3700,23 @@ document.querySelectorAll('.color-dot').forEach(dot => {
   });
 });
 
-// ── ⌘W to close window ─────────────────────────────
+// ── ⌘W ─────────────────────────────────────────────
+// 付箋では削除ボタン・メニューの「ウィンドウを閉じる」と同じくゴミ箱へ移す。以前はウィンドウを
+// 閉じるだけで、付箋はゴミ箱にも入らず Dock クリックや再起動まで見えなくなり、書き途中の付箋が
+// 消えたように見えた（#113）。WKWebView ではページがキーを先に受け取り、ここで preventDefault
+// するとメニュー側の ⌘W は動かないので、ここで削除まで行う。
+// Ctrl+W は macOS の閉じる操作ではないので拾わない（メニューの CmdOrCtrl+W も macOS では ⌘ だけ）
 document.addEventListener('keydown', (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key === 'w') {
-    e.preventDefault();
+  if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'w') return;
+  e.preventDefault();
+  // 押しっぱなしで何度も削除を送らない。変換中は未確定の文字が保存されないまま消えるので無視する
+  if (e.repeat || composing) return;
+  // 設定画面のプレビューは付箋ではないので、ウィンドウを閉じるだけ
+  if (isPreview) {
     getCurrentWebviewWindow().close();
+    return;
   }
+  deleteThisNote();
 });
 
 // ── Init ──────────────────────────────────────────
