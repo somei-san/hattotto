@@ -1,6 +1,6 @@
-import { test, expect, placeCaret, getContent, enterEdit } from "./fixtures";
+import { test, expect, placeCaret, getContent, enterEdit, injectNoteMock } from "./fixtures";
 
-// ⌘A（付箋の本文を全選択）と ⌘W（ウィンドウを閉じる）。どちらも document の keydown で拾う
+// ⌘A（付箋の本文を全選択）と ⌘W（付箋をゴミ箱へ移す）。どちらも document の keydown で拾う
 // ショートカット（src/note.js の selectAllNote と末尾のハンドラ）。
 
 function selectionText(page: import("@playwright/test").Page) {
@@ -54,17 +54,101 @@ test.describe("⌘A は付箋の本文を全選択する", () => {
   });
 });
 
-test.describe("⌘W はウィンドウを閉じる", () => {
-  test("⌘W でウィンドウの close が呼ばれる", async ({ openNote }) => {
-    const page = await openNote({ content: "abc" });
+// 以前の ⌘W はウィンドウを閉じるだけで、付箋がゴミ箱にも入らず見えなくなった（#113）。
+// 削除ボタンと同じく、入力中の本文を保存してから delete_note を呼ぶ
+async function openCapturingNote(browser: import("@playwright/test").Browser, path = "/note.html?id=test-note-id") {
+  const ctx = await browser.newContext({ viewport: { width: 300, height: 350 } });
+  const page = await ctx.newPage();
+  await injectNoteMock(page, { content: "abc" }, {}, { captureInvokes: true });
+  await page.goto(path);
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => { (window as any).__captured_invokes.length = 0; });
+  return { ctx, page };
+}
+
+function capturedCmds(page: import("@playwright/test").Page) {
+  return page.evaluate(() => (window as any).__captured_invokes.map((c: any) => c.cmd) as string[]);
+}
+
+test.describe("⌘W は付箋をゴミ箱へ移す", () => {
+  test("⌘W で delete_note が呼ばれ、ウィンドウを閉じるだけにはしない", async ({ browser }) => {
+    const { ctx, page } = await openCapturingNote(browser);
     await placeCaret(page, 0, 1);
 
     await page.keyboard.press("Meta+w");
 
-    await expect.poll(() => page.evaluate(() => (window as any).__closeWasCalled === true)).toBe(true);
+    await expect.poll(() => capturedCmds(page)).toContain("delete_note");
+    expect(await page.evaluate(() => (window as any).__closeWasCalled)).toBeUndefined();
+    await ctx.close();
   });
 
-  test("修飾なしの w は文字として入力され close は呼ばれない", async ({ openNote }) => {
+  test("書き途中の本文を保存してから delete_note を呼ぶ", async ({ browser }) => {
+    const { ctx, page } = await openCapturingNote(browser);
+    await placeCaret(page, 0, 3);
+    await page.keyboard.type("d");
+
+    await page.keyboard.press("Meta+w");
+
+    await expect.poll(() => capturedCmds(page)).toContain("delete_note");
+    const calls = await page.evaluate(() => (window as any).__captured_invokes as { cmd: string; args: any }[]);
+    const saveIdx = calls.findIndex((c) => c.cmd === "update_note_content" && c.args.content === "abcd");
+    expect(saveIdx).toBeGreaterThanOrEqual(0);
+    expect(saveIdx).toBeLessThan(calls.findIndex((c) => c.cmd === "delete_note"));
+    await ctx.close();
+  });
+
+  test("Ctrl+W では付箋を消さない", async ({ browser }) => {
+    const { ctx, page } = await openCapturingNote(browser);
+    await placeCaret(page, 0, 3);
+
+    await page.keyboard.press("Control+w");
+    // 「何も起きない」ことを見るので、invoke が走るなら走り終える程度に待つ
+    await page.waitForTimeout(300);
+
+    expect(await capturedCmds(page)).not.toContain("delete_note");
+    expect(await page.evaluate(() => (window as any).__closeWasCalled)).toBeUndefined();
+    await ctx.close();
+  });
+
+  test("⌘W の押しっぱなし（キーリピート）では delete_note を重ねて呼ばない", async ({ browser }) => {
+    const { ctx, page } = await openCapturingNote(browser);
+    await placeCaret(page, 0, 1);
+
+    await page.keyboard.down("Meta");
+    await page.keyboard.down("w");
+    await page.evaluate(() => {
+      for (let i = 0; i < 3; i++) {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "w", metaKey: true, repeat: true, bubbles: true, cancelable: true }),
+        );
+      }
+    });
+    await page.keyboard.up("w");
+    await page.keyboard.up("Meta");
+
+    await expect.poll(() => capturedCmds(page)).toContain("delete_note");
+    await page.waitForTimeout(300);
+    expect((await capturedCmds(page)).filter((c) => c === "delete_note")).toHaveLength(1);
+    await ctx.close();
+  });
+
+  test("IME 変換中の ⌘W では付箋を消さない", async ({ browser }) => {
+    const { ctx, page } = await openCapturingNote(browser);
+    await placeCaret(page, 0, 3);
+    await page.evaluate(() =>
+      document.getElementById("markdown-view")!
+        .dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })),
+    );
+
+    await page.keyboard.press("Meta+w");
+    await page.waitForTimeout(300);
+
+    expect(await capturedCmds(page)).not.toContain("delete_note");
+    expect(await page.evaluate(() => (window as any).__closeWasCalled)).toBeUndefined();
+    await ctx.close();
+  });
+
+  test("修飾なしの w は文字として入力され、付箋は消えない", async ({ openNote }) => {
     const page = await openNote({ content: "abc" });
     await placeCaret(page, 0, 3);
 
@@ -72,5 +156,19 @@ test.describe("⌘W はウィンドウを閉じる", () => {
 
     await expect.poll(() => getContent(page)).toBe("abcw");
     expect(await page.evaluate(() => (window as any).__closeWasCalled)).toBeUndefined();
+  });
+
+  test("設定画面のプレビューでは ⌘W でウィンドウを閉じるだけ", async ({ browser }) => {
+    const { ctx, page } = await openCapturingNote(
+      browser,
+      // serve は /note.html → /note のリダイレクトでクエリを落とすので /note を直接開く（note-preview-e2e と同じ）
+      "/note?preview=1&zoom=100&color=yellow&opacity=100&hold=0",
+    );
+
+    await page.keyboard.press("Meta+w");
+
+    await expect.poll(() => page.evaluate(() => (window as any).__closeWasCalled === true)).toBe(true);
+    expect(await capturedCmds(page)).not.toContain("delete_note");
+    await ctx.close();
   });
 });

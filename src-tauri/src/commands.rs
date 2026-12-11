@@ -108,19 +108,19 @@ pub(crate) fn update_note_pinned(
     update_note_field(&state, &id, |note| note.pinned = pinned)
 }
 
-/// Confirm deletion if setting is enabled. Returns false if user cancelled.
-/// 空の付箋（issue #56）は消えて困る中身が無いため、設定に関わらず確認しない。
-pub(crate) fn confirm_delete_if_needed(app: &AppHandle, state: &AppState, id: &str) -> bool {
-    let is_empty = state
-        .notes
-        .recover()
-        .iter()
-        .find(|n| n.id == id)
-        .map(Note::is_empty)
-        .unwrap_or(false);
-    if is_empty {
-        return true;
+/// 付箋 `id` を消す前に確認ダイアログを出すか。
+/// - 空の付箋（issue #56）は消えて困る中身が無いため、設定に関わらず確認しない
+/// - 既に notes に無い付箋（消える動きの最中に ⌘W をもう一度押したときなど）は、
+///   消すものが無いので確認しない（#113）
+pub(crate) fn needs_delete_confirm(notes: &[Note], id: &str, confirm_setting: bool) -> bool {
+    match notes.iter().find(|n| n.id == id) {
+        Some(note) => confirm_setting && !note.is_empty(),
+        None => false,
     }
+}
+
+/// Confirm deletion if needed (see `needs_delete_confirm`). Returns false if user cancelled.
+pub(crate) fn confirm_delete_if_needed(app: &AppHandle, state: &AppState, id: &str) -> bool {
     let (confirm, lang) = {
         let settings = state.settings.recover();
         (
@@ -128,7 +128,7 @@ pub(crate) fn confirm_delete_if_needed(app: &AppHandle, state: &AppState, id: &s
             i18n::resolve(settings.language),
         )
     };
-    if !confirm {
+    if !needs_delete_confirm(&state.notes.recover(), id, confirm) {
         return true;
     }
     app.dialog()
@@ -772,6 +772,26 @@ mod tests {
             pinned: false,
             deleted_at: None,
         }
+    }
+
+    #[test]
+    fn needs_delete_confirm_follows_setting_for_note_with_content() {
+        let notes = vec![make_note("a", "hello")];
+        assert!(needs_delete_confirm(&notes, "a", true));
+        assert!(!needs_delete_confirm(&notes, "a", false));
+    }
+
+    #[test]
+    fn needs_delete_confirm_skips_empty_note() {
+        let notes = vec![make_note("a", "  \n")];
+        assert!(!needs_delete_confirm(&notes, "a", true));
+    }
+
+    #[test]
+    fn needs_delete_confirm_skips_note_already_deleted() {
+        // 消える動きの最中に ⌘W をもう一度押すと、notes から消えた付箋の削除がまた届く（#113）
+        let notes = vec![make_note("a", "hello")];
+        assert!(!needs_delete_confirm(&notes, "gone", true));
     }
 
     /// notes / trash を初期値付きで構築するテスト用 `AppState`。保存先には `dir` を使う。
