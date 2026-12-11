@@ -12,6 +12,7 @@ let currentBringAll = true;
 let currentShowPin = true;
 let currentShowNew = true;
 let currentShowColor = true;
+let currentShowArrange = true;
 let currentConfirmDelete = true;
 let currentAutostart = false;
 let currentShowTray = true;
@@ -25,6 +26,7 @@ let saved = {
   defaultZoom: currentDefaultZoom,
   bringAll: currentBringAll, showPin: currentShowPin,
   showNew: currentShowNew, showColor: currentShowColor,
+  showArrange: currentShowArrange,
   confirmDelete: currentConfirmDelete,
   autostart: currentAutostart,
   showTray: currentShowTray,
@@ -41,6 +43,7 @@ function checkDirty() {
     || currentShowPin !== saved.showPin
     || currentShowNew !== saved.showNew
     || currentShowColor !== saved.showColor
+    || currentShowArrange !== saved.showArrange
     || currentConfirmDelete !== saved.confirmDelete
     || currentAutostart !== saved.autostart
     || currentShowTray !== saved.showTray
@@ -55,6 +58,7 @@ function snapshotSaved() {
     defaultZoom: currentDefaultZoom,
     bringAll: currentBringAll, showPin: currentShowPin,
     showNew: currentShowNew, showColor: currentShowColor,
+    showArrange: currentShowArrange,
     confirmDelete: currentConfirmDelete,
     autostart: currentAutostart,
     showTray: currentShowTray,
@@ -126,6 +130,7 @@ saveBtn.addEventListener('click', async () => {
       showPinButton: currentShowPin,
       showNewButton: currentShowNew,
       showColorButton: currentShowColor,
+      showArrangeButton: currentShowArrange,
       confirmBeforeDelete: currentConfirmDelete,
       showTrayIcon: currentShowTray,
       language: currentLanguage,
@@ -153,6 +158,7 @@ saveBtn.addEventListener('click', async () => {
       show_pin_button: currentShowPin,
       show_new_button: currentShowNew,
       show_color_button: currentShowColor,
+      show_arrange_button: currentShowArrange,
       confirm_before_delete: currentConfirmDelete,
       show_tray_icon: currentShowTray,
       language: currentLanguage,
@@ -254,6 +260,13 @@ showColorToggle.addEventListener('change', () => {
   checkDirty();
 });
 
+// ── Show Arrange Toggle ──────────────────────────────
+const showArrangeToggle = document.getElementById('show-arrange-toggle');
+showArrangeToggle.addEventListener('change', () => {
+  currentShowArrange = showArrangeToggle.checked;
+  checkDirty();
+});
+
 // ── Confirm Delete Toggle ──────────────────────────────
 const confirmDeleteToggle = document.getElementById('confirm-delete-toggle');
 confirmDeleteToggle.addEventListener('change', () => {
@@ -331,6 +344,9 @@ async function init() {
 
   currentShowColor = s.show_color_button !== false;
   showColorToggle.checked = currentShowColor;
+
+  currentShowArrange = s.show_arrange_button !== false;
+  showArrangeToggle.checked = currentShowArrange;
 
   currentConfirmDelete = s.confirm_before_delete !== false;
   confirmDeleteToggle.checked = currentConfirmDelete;

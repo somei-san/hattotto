@@ -17,8 +17,8 @@ use crate::persistence::{
     remove_image_occurrence_from_content, save_notes, save_settings, save_trash,
 };
 use crate::window::{
-    close_note_window, create_note_with_window, open_note_window, open_settings_window,
-    open_trash_window, show_note_preview,
+    arrange_notes as arrange_note_windows, close_note_window, create_note_with_window,
+    open_note_window, open_settings_window, open_trash_window, show_note_preview,
 };
 use crate::{menu, tray};
 
@@ -440,6 +440,7 @@ pub(crate) fn update_settings(
     show_pin_button: bool,
     show_new_button: bool,
     show_color_button: bool,
+    show_arrange_button: bool,
     confirm_before_delete: bool,
     show_tray_icon: bool,
     language: LanguageSetting,
@@ -458,6 +459,7 @@ pub(crate) fn update_settings(
         settings.show_pin_button = show_pin_button;
         settings.show_new_button = show_new_button;
         settings.show_color_button = show_color_button;
+        settings.show_arrange_button = show_arrange_button;
         settings.confirm_before_delete = confirm_before_delete;
         settings.show_tray_icon = show_tray_icon;
         settings.language = language;
@@ -514,6 +516,13 @@ pub(crate) fn open_trash(app: AppHandle) {
 #[tauri::command]
 pub(crate) fn create_note(app: AppHandle, window: WebviewWindow, state: State<AppState>) -> Note {
     create_note_with_window(&app, &state, Some(window.label()))
+}
+
+/// 付箋の整列ボタンから呼ばれ、呼び出した付箋の周りに全部の付箋を集める。
+/// 右クリックメニューの「付箋を整列」と同じ処理。
+#[tauri::command]
+pub(crate) fn arrange_notes(app: AppHandle, window: WebviewWindow) {
+    arrange_note_windows(&app, Some(window.label()));
 }
 
 #[tauri::command]

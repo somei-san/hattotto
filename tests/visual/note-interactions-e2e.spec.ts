@@ -129,6 +129,18 @@ test.describe("ボタン表示/非表示設定", () => {
     const page = await openNote({}, { show_color_button: false });
     await expect(page.locator("#btn-color")).toBeHidden();
   });
+
+  test("show_arrange_button: false → #btn-arrange が非表示", async ({ openNote }) => {
+    const page = await openNote({}, { show_arrange_button: false });
+    await expect(page.locator("#btn-arrange")).toBeHidden();
+  });
+
+  test("既定では #btn-arrange が ＋ の左に表示される", async ({ openNote }) => {
+    const page = await openNote();
+    await expect(page.locator("#btn-arrange")).toBeVisible();
+    const ids = await page.locator(".titlebar-right .btn").evaluateAll((els) => els.map((e) => e.id));
+    expect(ids.slice(0, 2)).toEqual(["btn-arrange", "btn-new"]);
+  });
 });
 
 // ── 7. 自動保存（デバウンス） ───────────────────────────────

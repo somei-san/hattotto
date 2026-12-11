@@ -54,6 +54,8 @@ test.describe("付箋の英語化", () => {
 
     await expect(page.locator("#btn-delete")).toHaveAttribute("title", "Delete");
     await expect(page.locator("#btn-new")).toHaveAttribute("title", "New note");
+    await expect(page.locator("#btn-arrange")).toHaveAttribute("title", "Arrange notes");
+    await expect(page.locator("#btn-arrange")).toHaveAttribute("aria-label", "Arrange notes");
     await expect(page.locator("#btn-color")).toHaveAttribute("title", "Color");
     await expect(page.locator("#btn-pin")).toHaveAttribute("aria-label", "Pin");
     await expect(page.locator("#markdown-view")).toHaveAttribute("aria-label", "Note content");

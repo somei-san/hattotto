@@ -65,6 +65,7 @@ const mdView    = document.getElementById('markdown-view');
 const pinBtn    = document.getElementById('btn-pin');
 const newBtn    = document.getElementById('btn-new');
 const colorBtn  = document.getElementById('btn-color');
+const arrangeBtn = document.getElementById('btn-arrange');
 
 /** File を含むドラッグかどうか。dragover 時点でも `types` は（protected mode でも）参照できる。 */
 function isFileDrag(e) {
@@ -132,6 +133,7 @@ function applySettings(s) {
   pinBtn.style.display = s.show_pin_button === false ? 'none' : '';
   newBtn.style.display = s.show_new_button === false ? 'none' : '';
   colorBtn.style.display = s.show_color_button === false ? 'none' : '';
+  arrangeBtn.style.display = s.show_arrange_button === false ? 'none' : '';
 }
 
 // ── Toggle Pin State ────────────────────────────
@@ -3492,6 +3494,10 @@ function scheduleGeoSave() {
 // ── Buttons ───────────────────────────────────────
 newBtn.addEventListener('click', () => {
   fireInvoke('create_note', undefined, I18N.t('toastCreateFailed'));
+});
+
+arrangeBtn.addEventListener('click', () => {
+  fireInvoke('arrange_notes', undefined, I18N.t('toastArrangeFailed'));
 });
 
 /** 付箋をゴミ箱へ移す（削除ボタンと ⌘W で共通）。確認ダイアログを出すかは Rust 側が設定で決める。

@@ -21,6 +21,7 @@ const I18N_TABLE = {
   delete: { ja: '削除', en: 'Delete' },
   cancel: { ja: 'キャンセル', en: 'Cancel' },
   newNote: { ja: '新しい付箋', en: 'New note' },
+  arrangeNotes: { ja: '付箋を整列', en: 'Arrange notes' },
   color: { ja: '色', en: 'Color' },
 
   // ── settings.html ──────────────────────────────────
@@ -44,6 +45,7 @@ const I18N_TABLE = {
   toggleShowPin: { ja: 'ピン留めボタンを表示', en: 'Show pin button' },
   toggleShowNew: { ja: '新しい付箋ボタンを表示', en: 'Show new note button' },
   toggleShowColor: { ja: 'カラーボタンを表示', en: 'Show color button' },
+  toggleShowArrange: { ja: '整列ボタンを表示', en: 'Show arrange button' },
 
   sectionConfirmDelete: { ja: '削除確認', en: 'Delete Confirmation' },
   toggleConfirmDelete: { ja: '付箋削除時に確認する', en: 'Confirm before deleting a note' },
@@ -115,6 +117,7 @@ const I18N_TABLE = {
   notePlaceholder: { ja: 'メモを入力…', en: 'Type a note…' },
   toastSaveFailed: { ja: '保存に失敗しました', en: 'Failed to save' },
   toastCreateFailed: { ja: '付箋の作成に失敗しました', en: 'Failed to create note' },
+  toastArrangeFailed: { ja: '付箋の整列に失敗しました', en: 'Failed to arrange notes' },
   toastDeleteFailed: { ja: '付箋の削除に失敗しました', en: 'Failed to delete note' },
   toastImageDropUnsupported: { ja: '画像として扱えないファイルです', en: 'This file cannot be added as an image' },
   toastOpenImageFailed: { ja: '画像を開けませんでした', en: 'Failed to open the image' },
