@@ -1374,6 +1374,7 @@ mod tests {
             show_pin_button: true,
             show_new_button: true,
             show_color_button: true,
+            show_arrange_button: true,
             confirm_before_delete: true,
             show_tray_icon: true,
             language: LanguageSetting::En,

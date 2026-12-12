@@ -124,6 +124,7 @@ pub fn run() {
             commands::update_note_pinned,
             commands::delete_note,
             commands::create_note,
+            commands::arrange_notes,
             commands::get_settings,
             commands::update_settings,
             commands::open_settings,

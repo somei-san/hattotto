@@ -9,6 +9,7 @@ const DEFAULT_SETTINGS = {
   show_pin_button: true,
   show_new_button: true,
   show_color_button: true,
+  show_arrange_button: true,
   confirm_before_delete: true,
   show_tray_icon: true,
   language: "ja",
@@ -53,6 +54,7 @@ export async function injectNoteMock(
         case "update_settings":       return null;
         case "delete_note":           return null;
         case "create_note":           return null;
+        case "arrange_notes":         return null;
         case "save_pasted_image":     return "images/00000000-0000-4000-8000-000000000001.png";
         case "show_context_menu":     return null;
         case "open_image":            return null;

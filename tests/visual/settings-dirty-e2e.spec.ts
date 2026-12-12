@@ -117,6 +117,28 @@ test.describe("設定画面の dirty チェック", () => {
     expect(call.args.showTrayIcon).toBe(false);
   });
 
+  test("整列ボタン表示トグルを外して保存 → update_settings と settings-changed に false が渡る", async ({ openSettings }) => {
+    const page = await openSettings();
+    await expect(page.locator("#show-arrange-toggle")).toBeChecked();
+
+    await page.locator("#show-arrange-toggle + .toggle-track").click();
+    await expect(page.locator("#save-btn")).toBeEnabled();
+    await page.click("#save-btn");
+
+    const calls = await page.evaluate(() => (window as any).__captured_invokes);
+    const call = calls.find((c: any) => c.cmd === "update_settings");
+    expect(call.args.showArrangeButton).toBe(false);
+    const events = await page.evaluate(() => (window as any).__emitted_events);
+    const changed = events.find((e: any) => e.event === "settings-changed");
+    expect(changed.payload.show_arrange_button).toBe(false);
+  });
+
+  test("show_arrange_button: false を読む → トグルが外れた状態で表示される", async ({ openSettings }) => {
+    const page = await openSettings({ show_arrange_button: false });
+    await expect(page.locator("#show-arrange-toggle")).not.toBeChecked();
+    await expect(page.locator("#save-btn")).toBeDisabled();
+  });
+
   test("全項目を元に戻す → 保存ボタンが無効に戻る", async ({ openSettings }) => {
     const page = await openSettings();
 

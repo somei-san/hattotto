@@ -232,6 +232,8 @@ pub struct Settings {
     #[serde(default = "default_true")]
     pub show_color_button: bool,
     #[serde(default = "default_true")]
+    pub show_arrange_button: bool,
+    #[serde(default = "default_true")]
     pub confirm_before_delete: bool,
     #[serde(default = "default_true")]
     pub show_tray_icon: bool,
@@ -255,6 +257,7 @@ impl Default for Settings {
             show_pin_button: true,
             show_new_button: true,
             show_color_button: true,
+            show_arrange_button: true,
             confirm_before_delete: true,
             show_tray_icon: true,
             language: LanguageSetting::Auto,
@@ -354,6 +357,7 @@ mod tests {
         assert!(s.show_pin_button);
         assert!(s.show_new_button);
         assert!(s.show_color_button);
+        assert!(s.show_arrange_button);
         assert!(s.confirm_before_delete);
         assert!(s.show_tray_icon);
     }
@@ -419,6 +423,7 @@ mod tests {
         assert!(s.show_pin_button);
         assert!(s.show_new_button);
         assert!(s.show_color_button);
+        assert!(s.show_arrange_button);
     }
 
     #[test]
