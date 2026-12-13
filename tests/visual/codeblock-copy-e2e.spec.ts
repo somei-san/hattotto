@@ -100,6 +100,9 @@ test.describe("コードブロックのコピーボタン", () => {
     expect(await page.evaluate(() => document.querySelector("#markdown-view #codeblock-copy"))).toBeNull();
     await placeCaret(page, 1, 0);
     await page.keyboard.press("ControlOrMeta+a");
+    // WebKit は選択の後ろに描画される要素があると toString() の末尾に改行を足すので、ボタンの
+    // DOM 上の置き場所でここが崩れないことも見る
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("foo");
     const plain = await page.evaluate(() => {
       const dt = new DataTransfer();
       document.dispatchEvent(new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData: dt }));
