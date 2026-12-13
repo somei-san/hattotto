@@ -124,6 +124,8 @@ const I18N_TABLE = {
   toastDeleteImageFailed: { ja: '画像の削除に失敗しました', en: 'Failed to delete the image' },
   toastCopyImageFailed: { ja: '画像のコピーに失敗しました', en: 'Failed to copy the image' },
   toastCutImageFailed: { ja: '画像のカットに失敗しました', en: 'Failed to cut the image' },
+  copyCode: { ja: 'コードをコピー', en: 'Copy code' },
+  toastCopyCodeFailed: { ja: 'コードのコピーに失敗しました', en: 'Failed to copy the code' },
   imageOpenHint: { ja: 'ダブルクリックで開く', en: 'Double-click to open' },
   imageAltFallback: { ja: '(画像)', en: '(image)' },
   imageAltFallbackWithExt: { ja: '(画像.{ext})', en: '(image.{ext})' },

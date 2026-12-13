@@ -24,7 +24,12 @@ export async function injectNoteMock(
   page: Page,
   noteOverrides: Record<string, unknown> = {},
   settingsOverrides: Record<string, unknown> = {},
-  options: { captureInvokes?: boolean; invokeDelays?: Record<string, number> } = {},
+  options: {
+    captureInvokes?: boolean;
+    invokeDelays?: Record<string, number>;
+    /** コマンド名 → エラーメッセージ。指定したコマンドは reject する（失敗時の挙動を見るテスト用） */
+    invokeErrors?: Record<string, string>;
+  } = {},
 ) {
   const note = {
     id: "test-note-id",
@@ -43,6 +48,8 @@ export async function injectNoteMock(
     const baseMock = async (cmd: string, args?: unknown) => {
       const delay = data.invokeDelays[cmd];
       if (delay) await new Promise((r) => setTimeout(r, delay));
+      const error = data.invokeErrors[cmd];
+      if (error) throw new Error(error);
       switch (cmd) {
         case "get_note":              return data.note;
         case "get_settings":          return data.settings;
@@ -121,6 +128,7 @@ export async function injectNoteMock(
     settings: { ...DEFAULT_SETTINGS, ...settingsOverrides },
     captureInvokes: !!options.captureInvokes,
     invokeDelays: options.invokeDelays ?? {},
+    invokeErrors: options.invokeErrors ?? {},
   });
 }
 

@@ -266,6 +266,9 @@ function renderAll(forceReplaceLines) {
   }
   patchMarkdownView(renderMarkdown(rawContent, revealState, hrRevealLines, fenceDraftLine), forceReplaceLines);
   applySelectionHighlight();
+  // undo/redo・生表示の切り替え・IME 確定などはブロックの位置・大きさを変えうるので、ホバー中の
+  // コードブロックのコピーボタンを合わせ直す（beforeinput を経ない経路もここで拾う）
+  realignCodeCopy();
 }
 
 const BLOCK_LINE_ATTR_RE = /data-line(-end)?="\d+"/g;
@@ -720,6 +723,8 @@ function applyZoom(zoom) {
   // 選択中ならその画像に合わせ直し、そうでなければ hover 由来の表示は隠す
   hoverImg = null;
   refreshHandle();
+  // コピーボタンは #note の外にあり、ズームで動いたブロックと位置がずれるので隠す
+  hideCodeCopy();
 }
 
 let currentZoom = 100;
@@ -849,6 +854,127 @@ mdView.addEventListener('scroll', () => {
 // 通知 appWindow.onResized ではなく webview 自体の viewport 変化を見る。scheduleGeoSave は
 // 引き続き appWindow.onResized 側で行う）
 window.addEventListener('resize', () => refreshHandle());
+
+// ── Code Block Copy Button (#136) ────────────────────
+// コードブロックにホバーしたあいだだけ右上にコピーボタンを出し、押すとフェンス行（```）を除いた
+// 中身をクリップボードへ載せる。ボタンは note.html の body 直下にある共有 1 要素で、リサイズ
+// ハンドルと同じく position: fixed でビューポート座標に合わせる（#note の CSS zoom の外にあるので
+// getBoundingClientRect の値をそのまま使える）。描画 DOM（contenteditable）に入れないのは、
+// キャレット移動・選択・⌘C・オフセット計算にボタンが混ざらないようにするため。
+const codeCopyBtn = document.getElementById('codeblock-copy');
+const CODE_COPY_INSET = 4; // ブロックの右上の角からの距離（px）
+const CODE_COPY_DONE_MS = 1500; // コピー後にチェックマークを出しておく時間
+let hoverCodeBlock = null;
+// ホバー中のブロックの開き行。再描画でブロックが作り直されたとき（IME 確定でクリックより先に
+// 描き直される等）に、同じ行のブロックを引き直すのに使う
+let hoverCodeLine = null;
+let codeCopyDoneTimer = null;
+
+function hideCodeCopy() {
+  hoverCodeBlock = null;
+  hoverCodeLine = null;
+  codeCopyBtn.classList.remove('visible');
+}
+
+/** ホバー中のブロック要素。作り直されていれば同じ開き行のコードブロックを引き直す。 */
+function currentHoverCodeBlock() {
+  if (hoverCodeBlock?.isConnected) return hoverCodeBlock;
+  if (hoverCodeLine == null) return null;
+  const el = findBlock(hoverCodeLine)?.el;
+  return el?.matches('pre.md-codeblock[data-line-end]') ? el : null;
+}
+
+/** 再描画のあと、ホバー中ならボタンをブロックの今の位置へ合わせ直す。 */
+function realignCodeCopy() {
+  if (!codeCopyBtn.classList.contains('visible')) return;
+  const pre = currentHoverCodeBlock();
+  if (pre) showCodeCopyFor(pre);
+  else hideCodeCopy();
+}
+
+/** pre の右上へボタンを合わせて表示する。ボタンが mdView の可視範囲からはみ出すなら隠す
+ * （スクロールでブロックの上端が見えなくなったとき、ボタンだけが付箋の外に浮くのを防ぐ）。 */
+function showCodeCopyFor(pre) {
+  // 中身の無いブロックではクリップボードを空文字で上書きするだけなので出さない
+  // （右クリックの「Markdown をコピー」も空文字は書き込まない）
+  if (codeBlockText(pre) === '') {
+    hideCodeCopy();
+    return;
+  }
+  const rect = pre.getBoundingClientRect();
+  const viewRect = mdView.getBoundingClientRect();
+  const size = codeCopyBtn.offsetWidth || 24;
+  const top = rect.top + CODE_COPY_INSET;
+  const left = rect.right - CODE_COPY_INSET - size;
+  if (top < viewRect.top || top + size > viewRect.bottom || left < viewRect.left) {
+    hideCodeCopy();
+    return;
+  }
+  if (hoverCodeBlock !== pre) {
+    // 別のブロックへ移ったら、前のブロックで出していたチェックマークは持ち越さない
+    clearTimeout(codeCopyDoneTimer);
+    codeCopyBtn.classList.remove('copied');
+  }
+  hoverCodeBlock = pre;
+  hoverCodeLine = Number(pre.dataset.line);
+  // ボタンは #note の外にあるので、付箋の透過度を写して付箋と一緒に透ける
+  codeCopyBtn.style.setProperty('--note-opacity', noteEl.style.opacity || '1');
+  codeCopyBtn.style.top = `${top}px`;
+  codeCopyBtn.style.left = `${left}px`;
+  codeCopyBtn.classList.add('visible');
+}
+
+/** コードブロック要素 pre の中身（開き・閉じフェンス行を除く raw の行）。 */
+function codeBlockText(pre) {
+  const lines = getLines();
+  const { firstContentLine, lastContentLine } =
+    codeBlockFenceInfo(lines, Number(pre.dataset.line), Number(pre.dataset.lineEnd));
+  return lines.slice(firstContentLine, lastContentLine + 1).join('\n');
+}
+
+mdView.addEventListener('mouseover', (e) => {
+  const pre = e.target.closest('pre.md-codeblock[data-line-end]');
+  if (pre) showCodeCopyFor(pre);
+  else hideCodeCopy();
+});
+
+// ブロックからボタンへ移る経路は mdView を一度離れる（ボタンは mdView の外）ので、行き先が
+// ボタンならまだ隠さない
+mdView.addEventListener('mouseleave', (e) => {
+  if (e.relatedTarget === codeCopyBtn || codeCopyBtn.contains(e.relatedTarget)) return;
+  hideCodeCopy();
+});
+
+codeCopyBtn.addEventListener('mouseleave', (e) => {
+  if (hoverCodeBlock && hoverCodeBlock.contains(e.relatedTarget)) return;
+  hideCodeCopy();
+});
+
+// スクロール・入力でブロックの位置や大きさが変わると、ボタンが古い位置に取り残される。
+// 一旦隠し、次の mouseover で出し直す
+mdView.addEventListener('scroll', hideCodeCopy);
+mdView.addEventListener('beforeinput', hideCodeCopy);
+window.addEventListener('resize', hideCodeCopy);
+// 別のウィンドウへ移ると mouseleave が届かないことがあるので、フォーカスを失ったら隠す
+window.addEventListener('blur', hideCodeCopy);
+
+// mousedown の既定動作（フォーカス移動）を止め、押してもキャレット・選択・生表示が動かないようにする
+codeCopyBtn.addEventListener('mousedown', (e) => e.preventDefault());
+
+codeCopyBtn.addEventListener('click', () => {
+  const pre = currentHoverCodeBlock();
+  if (!pre) { hideCodeCopy(); return; }
+  invoke('copy_markdown', { text: codeBlockText(pre) })
+    .then(() => {
+      codeCopyBtn.classList.add('copied');
+      clearTimeout(codeCopyDoneTimer);
+      codeCopyDoneTimer = setTimeout(() => codeCopyBtn.classList.remove('copied'), CODE_COPY_DONE_MS);
+    })
+    .catch((err) => {
+      console.error('copy code failed:', err);
+      showToast(I18N.t('toastCopyCodeFailed'));
+    });
+});
 
 /** 行 lineEl 内で、relSrc が一致する img のうち img が何番目か（0始まり）。 */
 function imageOccurrenceInLine(lineEl, img, relSrc) {
@@ -3458,6 +3584,8 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('mousedown', (e) => {
   if (!selectedImage) return;
   if (e.target.closest('.img-selected') || e.target.closest('.img-resize-handle')) return;
+  // コードブロックのコピーボタンは押しても選択を動かさない
+  if (e.target.closest('#codeblock-copy')) return;
   clearImageSelection();
 });
 
