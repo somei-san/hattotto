@@ -1,10 +1,12 @@
 use std::fmt::Write as _;
+use std::fs::File;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::inbox::{self, NoteRequest, PROCESS_INBOX_ARG};
+use crate::autostart::AUTOSTART_ARG;
+use crate::inbox::{self, NoteRequest, Outcome, PROCESS_INBOX_ARG};
 use crate::model::{is_valid_default_color, Note, COLOR_DEFS};
 use crate::persistence::{self, load_notes, Loaded};
 
@@ -49,8 +51,8 @@ pub(crate) enum Command {
 
 /// 起動引数（実行ファイル名を除く）を解釈する。`Ok(None)` はアプリとしての起動。
 ///
-/// 自動起動の `--from-autostart` のように、アプリに渡るフラグは CLI として扱わない。
-/// フラグでない見知らぬ語は、打ち間違いでアプリが起動しないようエラーにする。
+/// 見知らぬ引数はエラーにする。アプリとして起動すると、打ち間違えたエージェントが
+/// 終わらないコマンドを待ち続けることになる。
 pub(crate) fn parse(args: &[String]) -> Result<Option<Command>, String> {
     let Some((name, rest)) = args.split_first() else {
         return Ok(None);
@@ -76,7 +78,10 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Command>, String> {
             }
         }
         "add" => parse_add(rest).map(Some),
-        flag if flag.starts_with('-') => Ok(None),
+        // `-psn_` は、古い macOS の Finder が起動時に付ける
+        flag if flag == AUTOSTART_ARG || flag == PROCESS_INBOX_ARG || flag.starts_with("-psn_") => {
+            Ok(None)
+        }
         other => Err(format!("unknown command: {other}")),
     }
 }
@@ -260,27 +265,36 @@ pub(crate) fn find_note<'a>(notes: &'a [Note], id: &str) -> Result<&'a Note, Str
 /// CLI が notes.json を直接書き換えると、起動中のアプリが次の保存で上書きして消してしまう。
 /// 書き込みは必ずアプリに任せ、CLI は受け箱に依頼を置いてアプリに知らせるだけにする。
 fn add_note(dir: &Path, request: &NoteRequest) -> Result<(), String> {
+    // 同時に呼ばれた `add` は 1 つずつ進める。アプリが止まっているときに 2 つ同時に
+    // 起動すると、両方がアプリとして立ち上がり notes.json を上書きし合うことがある
+    let lock = File::create(dir.join("cli.lock")).map_err(|e| format!("cli.lock: {e}"))?;
+    lock.lock().map_err(|e| format!("cli.lock: {e}"))?;
+
     let path = inbox::submit(dir, request)?;
-    let result = notify_app().and_then(|()| wait_until_taken(&path, ADD_TIMEOUT));
-    if result.is_err() {
-        // 残しておくと、失敗と伝えたあとの次の起動で付箋が増える。
-        // 消せなかった（既に無い）なら、アプリが直前に受け取っている
-        if std::fs::remove_file(&path).is_err() && !path.exists() {
-            return Ok(());
-        }
+    let result = notify_app().and_then(|()| wait_for_app(&path, ADD_TIMEOUT));
+    if result.is_err() && !inbox::cancel(&path) {
+        // 取り消せないのは、アプリが受け取ったあと。結果が出るのを待つ
+        return wait_for_app(&path, ADD_TIMEOUT);
     }
     result
 }
 
-fn wait_until_taken(path: &Path, timeout: Duration) -> Result<(), String> {
+fn wait_for_app(path: &Path, timeout: Duration) -> Result<(), String> {
     let start = Instant::now();
-    while path.exists() {
-        if start.elapsed() >= timeout {
-            return Err("the app did not save the note in time".into());
+    loop {
+        match inbox::outcome(path) {
+            Outcome::Saved => return Ok(()),
+            Outcome::Failed => {
+                return Err("the app could not save the note (see the app's log)".into())
+            }
+            Outcome::Waiting if start.elapsed() >= timeout => {
+                return Err("the app did not respond. \
+                     If you just updated Hattotto, quit and reopen it, then try again"
+                    .into())
+            }
+            Outcome::Waiting => std::thread::sleep(ADD_POLL_INTERVAL),
         }
-        std::thread::sleep(ADD_POLL_INTERVAL);
     }
-    Ok(())
 }
 
 /// アプリをもう 1 つ起動して受け箱を見させる。起動中のアプリがあれば、2 つ目は
@@ -351,6 +365,7 @@ mod tests {
     #[test]
     fn unknown_command_is_an_error() {
         assert!(parse(&args(&["lst"])).is_err());
+        assert!(parse(&args(&["--list"])).is_err());
     }
 
     #[test]
@@ -438,11 +453,12 @@ mod tests {
     }
 
     #[test]
-    fn waiting_ends_when_the_request_is_taken_or_times_out() {
+    fn waiting_ends_when_the_request_is_saved_or_times_out() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("request.json");
-        assert!(wait_until_taken(&path, Duration::ZERO).is_ok());
-        std::fs::write(&path, "{}").unwrap();
-        assert!(wait_until_taken(&path, Duration::ZERO).is_err());
+        let request = NoteRequest::new("x".into(), None);
+        let path = inbox::submit(dir.path(), &request).unwrap();
+        assert!(wait_for_app(&path, Duration::ZERO).is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(wait_for_app(&path, Duration::ZERO).is_ok());
     }
 }

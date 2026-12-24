@@ -506,28 +506,43 @@ pub(crate) fn create_note_with_window(
     state: &AppState,
     anchor_label: Option<&str>,
 ) -> Note {
-    let (note, saved) = open_new_note(app, state, anchor_label, None);
-    if let Err(e) = saved {
+    let note = place_new_note(app, state, anchor_label, None);
+    open_note_window(app, &note);
+    let snapshot = {
+        let mut notes = state.notes.recover();
+        notes.push(note.clone());
+        notes.clone()
+    };
+    if let Err(e) = save_notes(state, &snapshot) {
         log::error!("save notes error: {}", e);
     }
     note
 }
 
-/// Create the note requested through the CLI. `Err` means it could not be saved.
+/// Create the note requested through the CLI. The note only appears once it is
+/// saved: on `Err` nothing is left behind, so the caller can safely retry.
+/// The window doesn't take focus, since the user may be typing in another note.
 pub(crate) fn add_note_with_window(
     app: &AppHandle,
     state: &AppState,
     request: &NoteRequest,
 ) -> Result<(), String> {
-    open_new_note(app, state, None, Some(request)).1
+    let note = place_new_note(app, state, None, Some(request));
+    let mut snapshot = state.notes.recover().clone();
+    snapshot.push(note.clone());
+    save_notes(state, &snapshot)?;
+    *state.notes.recover() = snapshot;
+    open_note_window_with_focus(app, &note, false);
+    Ok(())
 }
 
-fn open_new_note(
+/// A new note with its color, zoom and position decided. Neither saved nor shown yet.
+fn place_new_note(
     app: &AppHandle,
     state: &AppState,
     anchor_label: Option<&str>,
     request: Option<&NoteRequest>,
-) -> (Note, Result<(), String>) {
+) -> Note {
     let (default_color, default_zoom) = {
         let settings = state.settings.recover();
         (settings.default_color.clone(), settings.default_zoom)
@@ -565,14 +580,7 @@ fn open_new_note(
     };
     // Save the position the window will actually open at
     (n.x, n.y) = clamp_to_screen(app, x, y);
-    open_note_window(app, &n);
-    let snapshot = {
-        let mut notes = state.notes.recover();
-        notes.push(n.clone());
-        notes.clone()
-    };
-    let saved = save_notes(state, &snapshot);
-    (n, saved)
+    n
 }
 
 // ── Window Management ───────────────────────────────────────
@@ -630,6 +638,10 @@ fn logical_rects(
 }
 
 pub(crate) fn open_note_window(app: &AppHandle, note: &Note) {
+    open_note_window_with_focus(app, note, true);
+}
+
+fn open_note_window_with_focus(app: &AppHandle, note: &Note, focused: bool) {
     let label = format!("note-{}", note.id);
     let url = format!("note.html?id={}", note.id);
 
@@ -642,6 +654,7 @@ pub(crate) fn open_note_window(app: &AppHandle, note: &Note) {
         .decorations(false)
         .transparent(true)
         .always_on_top(note.pinned)
+        .focused(focused)
         .accept_first_mouse(true)
         .visible(true)
         // Tauri の既定 drag-drop ハンドラは WKWebView 標準の HTML5 drag/drop を握りつぶし、
