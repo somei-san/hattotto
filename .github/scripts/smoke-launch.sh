@@ -51,6 +51,16 @@ elif [[ "$(jq 'length' "$NOTES_FILE")" != "2" ]]; then
   FAILED=1
 fi
 
+echo "起動確認: CLI から付箋を足し、起動中のアプリが保存するか確認する"
+if ! ADDED_ID="$("$APP_BIN" add --color blue "smoke test")"; then
+  echo "ERROR: CLI の add が失敗しました" >&2
+  FAILED=1
+elif [[ "$("$APP_BIN" show "$ADDED_ID")" != "smoke test" ]]; then
+  echo "ERROR: CLI で足した付箋を読み出せません: $ADDED_ID" >&2
+  "$APP_BIN" list >&2 || true
+  FAILED=1
+fi
+
 echo "起動確認: capture に ERROR ログが無いか確認する"
 if grep -n "ERROR" "$CAPTURE_FILE" >/dev/null 2>&1; then
   echo "ERROR: capture に ERROR ログがあります" >&2

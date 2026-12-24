@@ -81,6 +81,7 @@ jobs:
             depends_on :macos
 
             app "Hattotto.app"
+            binary "#{appdir}/Hattotto.app/Contents/MacOS/hattotto"
 
             postflight_steps do
               run "/usr/bin/xattr", args: ["-cr", "{{appdir}}/Hattotto.app"]

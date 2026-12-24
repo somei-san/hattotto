@@ -50,6 +50,20 @@ brew install --cask somei-san/tap/hattotto
 
 > **Note:** コード署名がないため、インストール時に quarantine 属性を自動解除します。
 
+## コマンドライン
+
+ターミナルや AI エージェントから、付箋を読んだり足したりできます。Homebrew で入れると `hattotto` コマンドが使えます。
+
+```bash
+hattotto list                         # 付箋の一覧（id・色・最初の行）
+hattotto list --json                  # 全文を含む JSON
+hattotto show 64d2b347                # 1 枚の本文（id は区別できるところまでで可）
+hattotto add "牛乳を買う"              # 付箋を足し、id を出す
+hattotto add --color blue - < memo.md # 標準入力から足す
+```
+
+`add` は、アプリが起動していなければ起動します。
+
 ## データ保存先
 
 ```

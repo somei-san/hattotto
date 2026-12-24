@@ -50,6 +50,20 @@ brew install --cask somei-san/tap/hattotto
 
 > **Note:** The app is not code-signed, so the quarantine attribute is removed for you at install time.
 
+## Command Line
+
+Read and add notes from a terminal or an AI agent. Installing with Homebrew gives you the `hattotto` command.
+
+```bash
+hattotto list                         # List notes (id, color, first line)
+hattotto list --json                  # JSON including the full text
+hattotto show 64d2b347                # Print one note (a unique prefix of the id is enough)
+hattotto add "Buy milk"               # Add a note and print its id
+hattotto add --color blue - < memo.md # Add a note from stdin
+```
+
+`add` starts the app if it isn't running.
+
 ## Where data is stored
 
 ```

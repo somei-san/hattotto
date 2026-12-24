@@ -7,6 +7,7 @@ use tauri::{
 };
 
 use crate::i18n::{self, Msg};
+use crate::inbox::NoteRequest;
 use crate::model::{
     clamp_opacity, clamp_zoom, is_valid_color_key, resolve_color_avoiding, AppState, Note,
     RecoverMutex, COLOR_DEFS, DEFAULT_POSITION, DEFAULT_SIZE,
@@ -505,6 +506,28 @@ pub(crate) fn create_note_with_window(
     state: &AppState,
     anchor_label: Option<&str>,
 ) -> Note {
+    let (note, saved) = open_new_note(app, state, anchor_label, None);
+    if let Err(e) = saved {
+        log::error!("save notes error: {}", e);
+    }
+    note
+}
+
+/// Create the note requested through the CLI. `Err` means it could not be saved.
+pub(crate) fn add_note_with_window(
+    app: &AppHandle,
+    state: &AppState,
+    request: &NoteRequest,
+) -> Result<(), String> {
+    open_new_note(app, state, None, Some(request)).1
+}
+
+fn open_new_note(
+    app: &AppHandle,
+    state: &AppState,
+    anchor_label: Option<&str>,
+    request: Option<&NoteRequest>,
+) -> (Note, Result<(), String>) {
     let (default_color, default_zoom) = {
         let settings = state.settings.recover();
         (settings.default_color.clone(), settings.default_zoom)
@@ -512,7 +535,10 @@ pub(crate) fn create_note_with_window(
     // "random" avoids colors already used by open notes (#119)
     let color = {
         let notes = state.notes.recover();
-        resolve_color_avoiding(&default_color, notes.iter().map(|n| n.color.as_str()))
+        let color = request
+            .and_then(|r| r.color.as_deref())
+            .unwrap_or(&default_color);
+        resolve_color_avoiding(color, notes.iter().map(|n| n.color.as_str()))
     };
     // Read the live windows rather than the saved notes: geometry is saved
     // with a debounce and may lag right after the user drags a note.
@@ -521,6 +547,10 @@ pub(crate) fn create_note_with_window(
     let monitors = work_area_rects(app);
     let mut n = Note::new(&color);
     n.zoom = default_zoom;
+    if let Some(r) = request {
+        n.id = r.id.clone();
+        n.content = r.content.clone();
+    }
     // Only read the notes under the lock; monitor queries stay outside it
     let (x, y) = {
         let notes = state.notes.recover();
@@ -541,10 +571,8 @@ pub(crate) fn create_note_with_window(
         notes.push(n.clone());
         notes.clone()
     };
-    if let Err(e) = save_notes(state, &snapshot) {
-        log::error!("save notes error: {}", e);
-    }
-    n
+    let saved = save_notes(state, &snapshot);
+    (n, saved)
 }
 
 // ── Window Management ───────────────────────────────────────
