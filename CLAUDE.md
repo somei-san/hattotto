@@ -63,7 +63,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `src/model.rs` — データモデル（`Note` / `Settings`）と `AppState`
 - `src/commands.rs` — Tauri コマンド定義
 - `src/persistence.rs` — JSON ファイルの読み書き（notes / settings / trash）
-- `src/cli.rs` — コマンドライン（`hattotto list` / `show` / `add` / `edit` / `check` / `uncheck` / `delete`）。`run()` の先頭で引数を見て、コマンドならアプリを起動せずに終わる
+- `src/cli.rs` — コマンドライン（`hattotto list` / `show` / `add` / `edit` / `check` / `uncheck` / `delete`）。`run()` の先頭で引数を見て、コマンドならアプリを起動せずに終わる。コマンドを足す・変えるときは、利用者のエージェントに配る `skills/hattotto-sticky-notes/SKILL.md` も直す
 - `src/inbox.rs` — CLI の変更コマンドからアプリへの受け渡し。CLI は `inbox/<id>.json` に依頼を置くだけで、`notes.json` は必ずアプリが書く（CLI が直接書くと、起動中のアプリが次の保存で上書きして消す）
 - `src/note_edit.rs` — CLI からの本文の編集。チェックボックスの特定と付け外し、開いている付箋への知らせ（`note-content-edited`）。知らせを取り込んでいないウィンドウからの保存は `Note::content_rev` で見分けて捨て、ウィンドウが入力と合わせて（`merge.js`）保存し直す
 - `src/window.rs` — 付箋ウィンドウの生成・管理
