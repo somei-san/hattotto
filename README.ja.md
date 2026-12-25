@@ -52,7 +52,7 @@ brew install --cask somei-san/tap/hattotto
 
 ## コマンドライン
 
-ターミナルや AI エージェントから、付箋を読んだり足したりできます。Homebrew で入れると `hattotto` コマンドが使えます。
+ターミナルや AI エージェントから、付箋を読む・足す・書き換える・捨てることができます。Homebrew で入れると `hattotto` コマンドが使えます。
 
 ```bash
 hattotto list                         # 付箋の一覧（id・色・最初の行）
@@ -60,9 +60,13 @@ hattotto list --json                  # 全文を含む JSON
 hattotto show 64d2b347                # 1 枚の本文（id は区別できるところまでで可）
 hattotto add "牛乳を買う"              # 付箋を足し、id を出す
 hattotto add --color blue - < memo.md # 標準入力から足す
+hattotto check 64d2b347 牛乳          # 「牛乳」のチェックボックスにチェックを付ける
+hattotto uncheck 64d2b347 --line 3    # 本文の 3 行目のチェックを外す
+hattotto edit 64d2b347 "新しい本文"    # 本文をまるごと置き換える（- で標準入力から）
+hattotto delete 64d2b347              # ゴミ箱へ移す
 ```
 
-`add` は、アプリが起動していなければ起動します。
+付箋を変えるコマンドは、アプリが起動していなければ起動します。開いている付箋で入力中でも、別の行への入力は消えません。`edit` や `check` の変更は、その付箋の ⌘Z で戻せます。`delete` は確認せずにゴミ箱へ移すので、間違えたらゴミ箱から戻してください（空の付箋はゴミ箱に残りません）。
 
 ## データ保存先
 

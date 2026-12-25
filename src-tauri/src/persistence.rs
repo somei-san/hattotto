@@ -588,6 +588,7 @@ mod tests {
             zoom: 100,
             pinned: false,
             deleted_at: None,
+            content_rev: 0,
         }
     }
 

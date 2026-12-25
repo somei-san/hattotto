@@ -6,8 +6,9 @@ use std::process::{Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::autostart::AUTOSTART_ARG;
-use crate::inbox::{self, NoteRequest, Outcome, PROCESS_INBOX_ARG};
+use crate::inbox::{self, NoteRequest, Outcome, Request, PROCESS_INBOX_ARG};
 use crate::model::{is_valid_default_color, Note, COLOR_DEFS};
+use crate::note_edit::{set_checked, CheckTarget};
 use crate::persistence::{self, load_notes, Loaded};
 
 const USAGE: &str = "\
@@ -18,16 +19,21 @@ Usage:
   hattotto show <id> [--json]            Print a note (a unique prefix of the id is enough)
   hattotto add [--color <color>] <text>  Add a note
   hattotto add [--color <color>] -       Add a note, reading the text from stdin
+  hattotto edit <id> <text>              Replace the text of a note (- reads stdin)
+  hattotto check <id> <item>             Tick a checkbox (part of its text is enough)
+  hattotto check <id> --line <n>         Tick the checkbox on the nth line of the note
+  hattotto uncheck <id> <item>           Untick a checkbox (--line works too)
+  hattotto delete <id>                   Move a note to the trash
   hattotto --help | --version
 
 Without a command, the app itself starts.
 Colors: yellow, blue, green, pink, purple, gray, random (default: the app's setting)
 ";
 
-/// アプリに追加を頼んでから、保存を待つ時間。アプリが起動していないときは
+/// アプリに変更を頼んでから、保存を待つ時間。アプリが起動していないときは
 /// 起動から始まるので、その分も含めて長めに取る
-const ADD_TIMEOUT: Duration = Duration::from_secs(20);
-const ADD_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const APP_TIMEOUT: Duration = Duration::from_secs(20);
+const APP_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// `list` に出す本文の 1 行目の最大文字数
 const SUMMARY_MAX_CHARS: usize = 60;
 
@@ -46,6 +52,19 @@ pub(crate) enum Command {
     Add {
         text: Option<String>,
         color: Option<String>,
+    },
+    /// `text` が `None` なら標準入力から読む
+    Edit {
+        id: String,
+        text: Option<String>,
+    },
+    Check {
+        id: String,
+        target: CheckTarget,
+        checked: bool,
+    },
+    Delete {
+        id: String,
     },
 }
 
@@ -78,6 +97,13 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<Command>, String> {
             }
         }
         "add" => parse_add(rest).map(Some),
+        "edit" => parse_edit(rest).map(Some),
+        "check" => parse_check(rest, true).map(Some),
+        "uncheck" => parse_check(rest, false).map(Some),
+        "delete" => match parse_words(rest, None)?.1.as_slice() {
+            [Word::Text(id)] if !id.is_empty() => Ok(Some(Command::Delete { id: id.clone() })),
+            _ => Err("delete takes exactly one note id".into()),
+        },
         // `-psn_` は、古い macOS の Finder が起動時に付ける
         flag if flag == AUTOSTART_ARG || flag == PROCESS_INBOX_ARG || flag.starts_with("-psn_") => {
             Ok(None)
@@ -99,43 +125,107 @@ fn take_json_flag(args: &[String]) -> Result<(bool, Vec<String>), String> {
     Ok((json, words))
 }
 
-fn parse_add(args: &[String]) -> Result<Command, String> {
-    let mut color = None;
-    let mut words: Vec<String> = Vec::new();
+#[derive(Debug, PartialEq)]
+enum Word {
+    /// `-`（標準入力から読む）
+    Stdin,
+    Text(String),
+}
+
+/// 本文を取るコマンドの引数を、`option` の値とそれ以外に分ける
+fn parse_words(
+    args: &[String],
+    option: Option<&str>,
+) -> Result<(Option<String>, Vec<Word>), String> {
+    let mut value = None;
+    let mut words = Vec::new();
     let mut options_ended = false;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            _ if options_ended => words.push(arg.clone()),
+            _ if options_ended => words.push(Word::Text(arg.clone())),
             "--" => options_ended = true,
-            "--color" => {
-                let value = iter.next().ok_or("--color needs a value")?;
-                if !is_valid_default_color(value) {
-                    let keys: Vec<&str> = COLOR_DEFS.iter().map(|c| c.key).collect();
-                    return Err(format!(
-                        "unknown color: {value} (use {}, random)",
-                        keys.join(", ")
-                    ));
-                }
-                color = Some(value.clone());
+            flag if Some(flag) == option => {
+                let next = iter.next().ok_or(format!("{flag} needs a value"))?;
+                value = Some(next.clone());
             }
-            "-" => words.push(arg.clone()),
+            "-" => words.push(Word::Stdin),
             // 「- 牛乳」のような箇条書きの本文は、空白を含むのでオプションと区別できる
             flag if flag.starts_with('-') && !flag.contains(char::is_whitespace) => {
                 return Err(format!(
                     "unknown option: {flag} (put -- before text starting with -)"
                 ));
             }
-            _ => words.push(arg.clone()),
+            _ => words.push(Word::Text(arg.clone())),
         }
     }
+    Ok((value, words))
+}
+
+fn parse_add(args: &[String]) -> Result<Command, String> {
+    let (color, words) = parse_words(args, Some("--color"))?;
+    if let Some(color) = color.as_ref().filter(|c| !is_valid_default_color(c)) {
+        let keys: Vec<&str> = COLOR_DEFS.iter().map(|c| c.key).collect();
+        return Err(format!(
+            "unknown color: {color} (use {}, random)",
+            keys.join(", ")
+        ));
+    }
     let text = match words.as_slice() {
-        [] => None,
-        [dash] if dash == "-" && !options_ended => None,
-        [text] => Some(text.clone()),
+        [] | [Word::Stdin] => None,
+        [Word::Text(text)] => Some(text.clone()),
         _ => return Err("add takes one text argument (quote text containing spaces)".into()),
     };
     Ok(Command::Add { text, color })
+}
+
+fn parse_edit(args: &[String]) -> Result<Command, String> {
+    let (_, words) = parse_words(args, None)?;
+    let (id, text) = match words.as_slice() {
+        [Word::Text(id)] | [Word::Text(id), Word::Stdin] => (id, None),
+        [Word::Text(id), Word::Text(text)] => (id, Some(text.clone())),
+        _ => {
+            return Err(
+                "edit takes a note id and one text argument (quote text containing spaces)".into(),
+            )
+        }
+    };
+    if id.is_empty() {
+        return Err("the note id is empty".into());
+    }
+    Ok(Command::Edit {
+        id: id.clone(),
+        text,
+    })
+}
+
+fn parse_check(args: &[String], checked: bool) -> Result<Command, String> {
+    let (line, words) = parse_words(args, Some("--line"))?;
+    let (id, target) = match (words.as_slice(), line) {
+        ([Word::Text(id)], Some(line)) => {
+            let number = line
+                .parse()
+                .map_err(|_| format!("--line needs a line number: {line}"))?;
+            (id, CheckTarget::Line(number))
+        }
+        ([Word::Text(id), Word::Text(text)], None) if !text.trim().is_empty() => {
+            (id, CheckTarget::Text(text.clone()))
+        }
+        _ => {
+            let name = if checked { "check" } else { "uncheck" };
+            return Err(format!(
+                "{name} takes a note id and either the text of an item or --line <n>"
+            ));
+        }
+    };
+    if id.is_empty() {
+        return Err("the note id is empty".into());
+    }
+    Ok(Command::Check {
+        id: id.clone(),
+        target,
+        checked,
+    })
 }
 
 /// CLI として呼ばれていれば実行し、終了コードを返す。アプリとしての起動なら `None`。
@@ -183,18 +273,62 @@ fn execute(command: Command) -> Result<String, String> {
             }
         }
         Command::Add { text, color } => {
-            let content = match text {
-                Some(text) => text,
-                None => read_stdin()?,
-            };
-            if content.trim().is_empty() {
-                return Err("the note text is empty".into());
+            let request = NoteRequest::new(read_text(text)?, color);
+            let id = request.id.clone();
+            ask_app(&persistence::data_dir(), &Request::Add(request))?;
+            Ok(format!("{id}\n"))
+        }
+        // 以下は、間違った指定をアプリに頼む前に CLI で断る。変わらないなら頼みもしない
+        Command::Edit { id, text } => {
+            let dir = persistence::data_dir();
+            let notes = read_notes(&dir)?;
+            let note = find_note(&notes, &id)?;
+            let content = read_text(text)?;
+            if content != note.content {
+                let id = note.id.clone();
+                ask_app(&dir, &Request::Edit { id, content })?;
             }
-            let request = NoteRequest::new(content, color);
-            add_note(&persistence::data_dir(), &request)?;
-            Ok(format!("{}\n", request.id))
+            Ok(format!("{}\n", note.id))
+        }
+        Command::Check {
+            id,
+            target,
+            checked,
+        } => {
+            let dir = persistence::data_dir();
+            let notes = read_notes(&dir)?;
+            let note = find_note(&notes, &id)?;
+            let (content, line) = set_checked(&note.content, &target, checked)?;
+            if content != note.content {
+                let request = Request::Check {
+                    id: note.id.clone(),
+                    target,
+                    checked,
+                };
+                ask_app(&dir, &request)?;
+            }
+            Ok(format!("{}\n", line.trim_start()))
+        }
+        Command::Delete { id } => {
+            let dir = persistence::data_dir();
+            let notes = read_notes(&dir)?;
+            let id = find_note(&notes, &id)?.id.clone();
+            ask_app(&dir, &Request::Delete { id: id.clone() })?;
+            Ok(format!("{id}\n"))
         }
     }
+}
+
+/// 引数か標準入力の本文。空なら断る
+fn read_text(text: Option<String>) -> Result<String, String> {
+    let content = match text {
+        Some(text) => text,
+        None => read_stdin()?,
+    };
+    if content.trim().is_empty() {
+        return Err("the note text is empty".into());
+    }
+    Ok(content)
 }
 
 fn read_stdin() -> Result<String, String> {
@@ -260,21 +394,21 @@ pub(crate) fn find_note<'a>(notes: &'a [Note], id: &str) -> Result<&'a Note, Str
     }
 }
 
-/// 付箋の追加をアプリに頼み、保存されるまで待つ。
+/// 付箋の変更をアプリに頼み、保存されるまで待つ。
 ///
 /// CLI が notes.json を直接書き換えると、起動中のアプリが次の保存で上書きして消してしまう。
 /// 書き込みは必ずアプリに任せ、CLI は受け箱に依頼を置いてアプリに知らせるだけにする。
-fn add_note(dir: &Path, request: &NoteRequest) -> Result<(), String> {
-    // 同時に呼ばれた `add` は 1 つずつ進める。アプリが止まっているときに 2 つ同時に
+fn ask_app(dir: &Path, request: &Request) -> Result<(), String> {
+    // 同時に呼ばれた CLI は 1 つずつ進める。アプリが止まっているときに 2 つ同時に
     // 起動すると、両方がアプリとして立ち上がり notes.json を上書きし合うことがある
     let lock = File::create(dir.join("cli.lock")).map_err(|e| format!("cli.lock: {e}"))?;
     lock.lock().map_err(|e| format!("cli.lock: {e}"))?;
 
     let path = inbox::submit(dir, request)?;
-    let result = notify_app().and_then(|()| wait_for_app(&path, ADD_TIMEOUT));
+    let result = notify_app().and_then(|()| wait_for_app(&path, APP_TIMEOUT));
     if result.is_err() && !inbox::cancel(&path) {
         // 取り消せないのは、アプリが受け取ったあと。結果が出るのを待つ
-        return wait_for_app(&path, ADD_TIMEOUT);
+        return wait_for_app(&path, APP_TIMEOUT);
     }
     result
 }
@@ -285,14 +419,14 @@ fn wait_for_app(path: &Path, timeout: Duration) -> Result<(), String> {
         match inbox::outcome(path) {
             Outcome::Saved => return Ok(()),
             Outcome::Failed => {
-                return Err("the app could not save the note (see the app's log)".into())
+                return Err("the app could not save the change (see the app's log)".into())
             }
             Outcome::Waiting if start.elapsed() >= timeout => {
                 return Err("the app did not respond. \
                      If you just updated Hattotto, quit and reopen it, then try again"
                     .into())
             }
-            Outcome::Waiting => std::thread::sleep(ADD_POLL_INTERVAL),
+            Outcome::Waiting => std::thread::sleep(APP_POLL_INTERVAL),
         }
     }
 }
@@ -407,6 +541,64 @@ mod tests {
     }
 
     #[test]
+    fn parses_edit() {
+        let edit = |text: Option<&str>| {
+            Ok(Some(Command::Edit {
+                id: "abc".into(),
+                text: text.map(Into::into),
+            }))
+        };
+        assert_eq!(parse(&args(&["edit", "abc", "- hi"])), edit(Some("- hi")));
+        assert_eq!(parse(&args(&["edit", "abc", "-"])), edit(None));
+        assert_eq!(parse(&args(&["edit", "abc"])), edit(None));
+        assert_eq!(parse(&args(&["edit", "abc", "--", "-x"])), edit(Some("-x")));
+    }
+
+    #[test]
+    fn parses_check_and_delete() {
+        let check = |target, checked| {
+            Ok(Some(Command::Check {
+                id: "abc".into(),
+                target,
+                checked,
+            }))
+        };
+        assert_eq!(
+            parse(&args(&["check", "abc", "milk"])),
+            check(CheckTarget::Text("milk".into()), true)
+        );
+        assert_eq!(
+            parse(&args(&["uncheck", "abc", "--line", "3"])),
+            check(CheckTarget::Line(3), false)
+        );
+        assert_eq!(
+            parse(&args(&["delete", "abc"])),
+            Ok(Some(Command::Delete { id: "abc".into() }))
+        );
+    }
+
+    #[test]
+    fn rejects_bad_edit_arguments() {
+        for list in [
+            &["edit"][..],
+            &["edit", ""],
+            &["edit", "", "text"],
+            &["edit", "abc", "two", "words"],
+            &["check", "abc"],
+            &["check", "abc", " "],
+            &["check", "", "milk"],
+            &["check", "abc", "--line", "x"],
+            &["check", "abc", "milk", "--line", "1"],
+            &["delete"],
+            &["delete", ""],
+            &["delete", "-"],
+            &["delete", "a", "b"],
+        ] {
+            assert!(parse(&args(list)).is_err(), "{list:?}");
+        }
+    }
+
+    #[test]
     fn rejects_bad_add_arguments() {
         for list in [
             &["add", "--color", "red", "hi"][..],
@@ -455,7 +647,7 @@ mod tests {
     #[test]
     fn waiting_ends_when_the_request_is_saved_or_times_out() {
         let dir = tempfile::tempdir().unwrap();
-        let request = NoteRequest::new("x".into(), None);
+        let request = Request::Add(NoteRequest::new("x".into(), None));
         let path = inbox::submit(dir.path(), &request).unwrap();
         assert!(wait_for_app(&path, Duration::ZERO).is_err());
         std::fs::remove_file(&path).unwrap();

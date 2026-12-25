@@ -59,6 +59,19 @@ elif [[ "$("$APP_BIN" show "$ADDED_ID")" != "smoke test" ]]; then
   echo "ERROR: CLI で足した付箋を読み出せません: $ADDED_ID" >&2
   "$APP_BIN" list >&2 || true
   FAILED=1
+else
+  echo "起動確認: CLI から付箋を書き換え、チェックを付け、ゴミ箱へ移せるか確認する"
+  if ! "$APP_BIN" edit "$ADDED_ID" "- [ ] smoke" >/dev/null \
+    || ! "$APP_BIN" check "$ADDED_ID" smoke >/dev/null \
+    || [[ "$("$APP_BIN" show "$ADDED_ID")" != "- [x] smoke" ]]; then
+    echo "ERROR: CLI で付箋を編集できません: $ADDED_ID" >&2
+    FAILED=1
+  fi
+  if ! "$APP_BIN" delete "$ADDED_ID" >/dev/null \
+    || ! jq -e --arg id "$ADDED_ID" 'any(.[]; .id == $id)' "$APP_SUPPORT_DIR/trash.json" >/dev/null; then
+    echo "ERROR: CLI で付箋をゴミ箱へ移せません: $ADDED_ID" >&2
+    FAILED=1
+  fi
 fi
 
 echo "起動確認: capture に ERROR ログが無いか確認する"

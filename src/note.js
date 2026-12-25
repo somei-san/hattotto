@@ -116,6 +116,12 @@ let fenceDraftLine = null;
 // ⌘Z/⌘⇧Z の undo/redo 履歴。loadNote() が最初の content で初期化する
 let editHistory = null;
 
+// 今の本文に取り込み済みの、CLI による編集の番号（Rust の Note::content_rev）。保存に添えると、
+// 取り込んでいない編集を消してしまう保存を Rust 側が捨てる
+let contentRev = 0;
+// 届いたが、まだ取り込めていない CLI の編集（applyExternalEdits 参照）
+const externalEdits = [];
+
 /** 失敗を握り潰してよい操作向けの invoke。エラーはログとトーストに出す。 */
 function fireInvoke(cmd, args, failMessage) {
   // プレビューは保存先の付箋を持たない。移動等で保存処理が走っても Rust へは送らない
@@ -181,7 +187,8 @@ async function loadNote() {
   let note, settings;
   try {
     [note, settings] = await Promise.all([
-      isPreview ? null : invoke('get_note', { id: noteId }),
+      // 受け取る準備ができる前に読むと、間に入った CLI の編集を知らないままになる
+      isPreview ? null : listeningForEdits.then(() => invoke('get_note', { id: noteId })),
       invoke('get_settings'),
     ]);
   } catch (e) {
@@ -218,8 +225,10 @@ async function loadNote() {
   }
 
   rawContent = note.content;
+  contentRev = note.content_rev ?? 0;
   editHistory = createHistory(rawContent);
   renderAll();
+  applyExternalEdits();
   applyColor(note.color);
 
   if (settings) {
@@ -1356,7 +1365,7 @@ function saveNow() {
   // 保存が確定するたびに undo 履歴へ積む（undo/redo 自身の書き戻しは commit と同値になるため
   // 履歴側の同値ガードで無視される）
   editHistory?.commit(rawContent);
-  return fireInvoke('update_note_content', { id: noteId, content: rawContent }, I18N.t('toastSaveFailed'));
+  return fireInvoke('update_note_content', { id: noteId, content: rawContent, rev: contentRev }, I18N.t('toastSaveFailed'));
 }
 
 /** デバウンス中の保存を確定させ、完了を待つ。rawContent は常に最新なので、
@@ -1364,6 +1373,80 @@ function saveNow() {
 function flushContent() {
   if (!saveTimer) return Promise.resolve();
   return saveNow();
+}
+
+// ── CLI による編集の取り込み ─────────────────────────────────
+/** 届いている編集を順に取り込む。IME 変換中と、undo や画像削除の途中は本文も DOM も
+ * 差し替えられないので残しておき、それぞれが終わったところでもう一度呼ぶ。 */
+function applyExternalEdits() {
+  if (!editHistory || composing || applyingHistory || deletingImage) return;
+  while (externalEdits.length) applyExternalEdit(externalEdits.shift());
+}
+
+/** 閉じる直前に、待たせていた編集を描画せずに取り込む。取り込まないと最後の保存が捨てられる。 */
+function absorbExternalEditsBeforeClose() {
+  for (const { base, content, rev } of externalEdits.splice(0)) {
+    if (rev <= contentRev) continue;
+    rawContent = mergeContent(base, rawContent, content);
+    contentRev = rev;
+  }
+}
+
+function applyExternalEdit({ base, content, rev }) {
+  if (rev <= contentRev) return;
+  contentRev = rev;
+  const merged = mergeContent(base, rawContent, content);
+  // 取り込む前の入力を履歴に残し、⌘Z で CLI の編集だけを戻せるようにする
+  editHistory.commit(rawContent);
+  if (merged !== rawContent) replaceContentKeepingSelection(merged);
+  if (merged !== content) {
+    saveNow();
+    return;
+  }
+  // 同じ本文がもう保存されている
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  editHistory.commit(rawContent);
+}
+
+/** 今の選択の両端の raw 位置。付箋の本文にフォーカスが無ければ null。 */
+function focusedSelectionBounds() {
+  const range = document.activeElement === mdView ? currentSelectionRange() : null;
+  if (!range) return null;
+  if (!range.collapsed) return resolveSelectionBounds(range);
+  const point = resolveSelectionPoint(range.startContainer, range.startOffset, false);
+  return point && { start: point, end: point };
+}
+
+/** 本文を差し替えて描画し直す。キャレット・選択・スクロール位置は、同じ文字のところに保つ。 */
+function replaceContentKeepingSelection(content) {
+  const prevContent = rawContent;
+  const prevLines = getLines();
+  const image = selectedImage;
+  const bounds = image ? null : focusedSelectionBounds();
+  const scrollTop = mdView.scrollTop;
+  const moved = (point) => mapPosition(prevContent, content, point);
+  const start = bounds && moved(bounds.start);
+  const end = bounds && moved(bounds.end);
+  const collapsed = bounds && bounds.start.line === bounds.end.line && bounds.start.col === bounds.end.col;
+
+  clearImageSelection();
+  rawContent = content;
+  if (fenceDraftLine !== null) fenceDraftLine = moved({ line: fenceDraftLine, col: 0 }).line;
+  // 生表示は行番号で覚えているので、新しい位置で決め直す
+  revealState = collapsed && revealState ? computeRevealTarget(start.line, start.col) : null;
+  hrRevealLines = new Set(bounds ? [start.line, end.line].filter(isHrLine) : []);
+  renderAll();
+
+  if (image) {
+    const { line } = moved({ line: image.line, col: 0 });
+    if (getLines()[line] === prevLines[image.line]) selectImage(line, image.occurrence, image.relSrc);
+  } else if (collapsed) {
+    placeCaretAtRaw(start.line, start.col);
+  } else if (bounds) {
+    selectRawRange(start.line, start.col, end.line, end.col);
+  }
+  mdView.scrollTop = scrollTop;
 }
 
 // ── Undo / Redo ────────────────────────────────────────────
@@ -1405,6 +1488,7 @@ async function performUndo() {
     await applyHistoryContent(prevContent, editHistory.undo(prevContent));
   } finally {
     applyingHistory = false;
+    applyExternalEdits();
   }
 }
 
@@ -1417,6 +1501,7 @@ async function performRedo() {
     await applyHistoryContent(prevContent, editHistory.redo(prevContent));
   } finally {
     applyingHistory = false;
+    applyExternalEdits();
   }
 }
 
@@ -2105,6 +2190,9 @@ mdView.addEventListener('compositionend', (e) => {
     placeCaretAtRaw(bounds.start.line, bounds.start.col);
   }
 });
+
+// 変換中に届いた CLI の編集を取り込む。確定した文字が本文に入ったあとに動くよう、上のリスナーより後に登録する
+mdView.addEventListener('compositionend', applyExternalEdits);
 
 // ── Select All (⌘A) ───────────────────────────────
 /** ⌘A・Edit メニューの Select All に共通の「付箋全体を選択する」処理。画像選択中ならそれも
@@ -3308,6 +3396,7 @@ async function removeSelectedImage(cmd, preferredLineAfter, failMessageKey) {
         imagePath: relSrc,
         imageLine: line,
         imageOccurrence: occurrence,
+        rev: contentRev,
       });
     } catch (err) {
       console.error(`${cmd} failed:`, err);
@@ -3327,6 +3416,7 @@ async function removeSelectedImage(cmd, preferredLineAfter, failMessageKey) {
     placeCaretAtRaw(target, null);
   } finally {
     deletingImage = false;
+    applyExternalEdits();
   }
 }
 
@@ -3695,6 +3785,11 @@ unlisteners.push(listen('select-all', () => {
 
 // Listen for context menu events (targeted to this window via emit_to)
 unlisteners.push(appWindow.listen('ctx-toggle-pin', () => togglePin()));
+const listeningForEdits = appWindow.listen('note-content-edited', (e) => {
+  externalEdits.push(e.payload);
+  applyExternalEdits();
+});
+unlisteners.push(listeningForEdits);
 unlisteners.push(appWindow.listen('note-vanish', () => playVanish()));
 unlisteners.push(appWindow.listen('ctx-zoom', (e) => {
   if (e.payload === 'in') changeZoom(+1);
@@ -3725,6 +3820,7 @@ unlisteners.push(listen('settings-changed', (e) => {
 
 // ── Cleanup on window close ──────────────────────
 window.addEventListener('beforeunload', () => {
+  absorbExternalEditsBeforeClose();
   // デバウンス中の保存を取りこぼさずに保存する（同値なら history 側の同値ガードで無視されるだけ
   // なので、保留タイマーが無いときに呼んでも問題ない）
   saveNow();

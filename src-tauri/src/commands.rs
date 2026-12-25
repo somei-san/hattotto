@@ -39,21 +39,62 @@ fn update_note_field(state: &AppState, id: &str, f: impl FnOnce(&mut Note)) -> R
     save_notes(state, &snapshot)
 }
 
-/// 指定 ID の付箋を返す。見つからない場合は `None`。
-#[tauri::command]
-pub(crate) fn get_note(id: String, state: State<AppState>) -> Option<Note> {
-    let notes = state.notes.recover();
-    notes.iter().find(|n| n.id == id).cloned()
+/// `get_note` の応答。`content_rev` は保存しない値なので、`Note` とは別に添える
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct NoteResponse {
+    #[serde(flatten)]
+    note: Note,
+    content_rev: u32,
 }
 
-/// 付箋の本文を更新して保存する。
+/// 指定 ID の付箋を返す。見つからない場合は `None`。
+#[tauri::command]
+pub(crate) fn get_note(id: String, state: State<AppState>) -> Option<NoteResponse> {
+    let notes = state.notes.recover();
+    let note = notes.iter().find(|n| n.id == id)?.clone();
+    Some(NoteResponse {
+        content_rev: note.content_rev,
+        note,
+    })
+}
+
+/// 付箋の本文を更新して保存する。`rev` は、ウィンドウが知っている `Note::content_rev`。
 #[tauri::command]
 pub(crate) fn update_note_content(
     id: String,
     content: String,
+    rev: u32,
     state: State<AppState>,
 ) -> Result<(), String> {
-    update_note_field(&state, &id, |note| note.content = content)
+    update_note_content_data(&state, &id, content, rev)
+}
+
+/// CLI の編集をまだ知らないウィンドウからの保存は、その編集を消してしまうので捨てる。
+/// ウィンドウは知らせを受けたあと、入力と合わせた本文を保存し直す。
+///
+/// CLI の削除はウィンドウの保存を待たないので、閉じる間際に届いた入力はゴミ箱の付箋に入れる。
+fn update_note_content_data(
+    state: &AppState,
+    id: &str,
+    content: String,
+    rev: u32,
+) -> Result<(), String> {
+    if !state.notes.recover().iter().any(|n| n.id == id) {
+        let mut snapshot = state.trash.recover().clone();
+        if let Some(note) = snapshot.iter_mut().find(|n| n.id == id) {
+            if note.content_rev == rev && note.content != content {
+                note.content = content;
+                save_trash(state, &snapshot)?;
+                *state.trash.recover() = snapshot;
+            }
+            return Ok(());
+        }
+    }
+    update_note_field(state, id, |note| {
+        if note.content_rev == rev {
+            note.content = content;
+        }
+    })
 }
 
 /// 付箋の色を更新して保存する。
@@ -612,6 +653,13 @@ pub(crate) fn delete_image_data(
     Ok(Some(new_content))
 }
 
+/// ウィンドウが CLI の編集をすべて取り込んでいるか。取り込む前に画像を消すと、応答の本文に
+/// 入っている編集をウィンドウがもう一度取り込み、本文が重複したり画像が戻ったりする
+fn knows_latest_edit(state: &AppState, id: &str, rev: u32) -> bool {
+    let notes = state.notes.recover();
+    notes.iter().any(|n| n.id == id && n.content_rev == rev)
+}
+
 /// 画像を OS の既定アプリで開く。
 #[tauri::command]
 pub(crate) fn open_image(
@@ -633,6 +681,7 @@ pub(crate) fn delete_image(
     image_path: String,
     image_line: usize,
     image_occurrence: usize,
+    rev: u32,
     app: AppHandle,
     state: State<AppState>,
 ) -> Result<Option<String>, String> {
@@ -640,6 +689,9 @@ pub(crate) fn delete_image(
         return Ok(None);
     }
     if !confirm_delete_image_if_needed(&app, &state) {
+        return Ok(None);
+    }
+    if !knows_latest_edit(&state, &id, rev) {
         return Ok(None);
     }
     delete_image_data(&state, &id, &image_path, image_line, image_occurrence)
@@ -744,10 +796,11 @@ pub(crate) fn cut_image(
     image_path: String,
     image_line: usize,
     image_occurrence: usize,
+    rev: u32,
     app: AppHandle,
     state: State<AppState>,
 ) -> Result<Option<String>, String> {
-    if cut_image_should_skip(&image_path) {
+    if cut_image_should_skip(&image_path) || !knows_latest_edit(&state, &id, rev) {
         return Ok(None);
     }
     let copy_result = copy_image_on_main_thread(&app, &state.data_dir, &image_path);
@@ -780,6 +833,7 @@ mod tests {
             zoom: 100,
             pinned: false,
             deleted_at: None,
+            content_rev: 0,
         }
     }
 
@@ -874,6 +928,44 @@ mod tests {
     }
 
     // ── delete_note_data ──────────────────────────────────────
+
+    #[test]
+    fn save_from_a_window_unaware_of_an_external_edit_is_dropped() {
+        let dir = TempDir::new().unwrap();
+        let state = make_state(&dir, vec![make_note("a", "old")], vec![]);
+        let edit = |to: &str| {
+            let to = to.to_string();
+            crate::note_edit::edit_note_data(&state, "a", |_| Ok(to))
+        };
+
+        let edited = edit("cli").unwrap().unwrap();
+        assert_eq!((edited.base.as_str(), edited.rev), ("old", 1));
+        assert_eq!(read_notes_json(&dir)[0].content, "cli");
+
+        update_note_content_data(&state, "a", "old + typed".into(), 0).unwrap();
+        assert_eq!(read_notes_json(&dir)[0].content, "cli");
+        update_note_content_data(&state, "a", "cli + typed".into(), 1).unwrap();
+        assert_eq!(read_notes_json(&dir)[0].content, "cli + typed");
+
+        assert!(!knows_latest_edit(&state, "a", 0));
+        assert!(knows_latest_edit(&state, "a", 1));
+
+        assert_eq!(edit("cli + typed").unwrap(), None);
+        assert!(crate::note_edit::edit_note_data(&state, "b", |_| Ok("x".into())).is_err());
+    }
+
+    #[test]
+    fn typing_saved_after_deletion_goes_to_the_trashed_note() {
+        let dir = TempDir::new().unwrap();
+        let state = make_state(&dir, vec![make_note("a", "old")], vec![]);
+        delete_note_data(&state, "a").unwrap();
+
+        update_note_content_data(&state, "a", "old + typed".into(), 0).unwrap();
+        assert_eq!(read_trash_json(&dir)[0].content, "old + typed");
+        update_note_content_data(&state, "a", "stale".into(), 9).unwrap();
+        assert_eq!(read_trash_json(&dir)[0].content, "old + typed");
+        assert!(read_notes_json(&dir).is_empty());
+    }
 
     #[test]
     fn delete_note_data_moves_note_to_trash_and_persists() {

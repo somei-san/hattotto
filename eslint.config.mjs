@@ -59,6 +59,7 @@ const history = {
   firstDiffLine: "readonly",
   diffColumn: "readonly",
 };
+const merge = { mergeContent: "readonly", mapPosition: "readonly" };
 
 export default [
   { ignores: ["playwright-report/", "test-results/", "src-tauri/target/"] },
@@ -86,8 +87,16 @@ export default [
     },
   },
   {
+    files: ["src/merge.js"],
+    languageOptions: {
+      globals: { ...utils, ...i18n, ...markdown, ...noteLines, ...history, module: "readonly" },
+    },
+  },
+  {
     files: ["src/note.js"],
-    languageOptions: { globals: { ...utils, ...i18n, ...markdown, ...noteLines, ...history } },
+    languageOptions: {
+      globals: { ...utils, ...i18n, ...markdown, ...noteLines, ...history, ...merge },
+    },
   },
   {
     files: ["src/settings.js", "src/trash.js"],

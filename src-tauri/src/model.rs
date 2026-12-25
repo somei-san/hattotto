@@ -147,6 +147,11 @@ pub struct Note {
     /// 削除日時（Unix タイムスタンプ秒）。ゴミ箱に移動した時に設定される。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleted_at: Option<u64>,
+    /// 付箋のウィンドウの外（CLI）から本文を変えた回数。ウィンドウがその変更を知らずに
+    /// 保存して消すのを防ぐ（`update_note_content`）。ウィンドウと同じ間だけ意味を持つので、
+    /// ファイルには書かない
+    #[serde(skip)]
+    pub content_rev: u32,
 }
 
 fn default_zoom() -> u32 {
@@ -189,6 +194,7 @@ impl Note {
             zoom: default_zoom(),
             pinned: false,
             deleted_at: None,
+            content_rev: 0,
         }
     }
 }
