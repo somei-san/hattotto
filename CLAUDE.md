@@ -63,8 +63,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `src/model.rs` — データモデル（`Note` / `Settings`）と `AppState`
 - `src/commands.rs` — Tauri コマンド定義
 - `src/persistence.rs` — JSON ファイルの読み書き（notes / settings / trash）
-- `src/cli.rs` — コマンドライン（`hattotto list` / `show` / `add`）。`run()` の先頭で引数を見て、コマンドならアプリを起動せずに終わる
-- `src/inbox.rs` — CLI の `add` からアプリへの受け渡し。CLI は `inbox/<id>.json` に依頼を置くだけで、`notes.json` は必ずアプリが書く（CLI が直接書くと、起動中のアプリが次の保存で上書きして消す）
+- `src/cli.rs` — コマンドライン（`hattotto list` / `show` / `add` / `edit` / `check` / `uncheck` / `delete`）。`run()` の先頭で引数を見て、コマンドならアプリを起動せずに終わる
+- `src/inbox.rs` — CLI の変更コマンドからアプリへの受け渡し。CLI は `inbox/<id>.json` に依頼を置くだけで、`notes.json` は必ずアプリが書く（CLI が直接書くと、起動中のアプリが次の保存で上書きして消す）
+- `src/note_edit.rs` — CLI からの本文の編集。チェックボックスの特定と付け外し、開いている付箋への知らせ（`note-content-edited`）。知らせを取り込んでいないウィンドウからの保存は `Note::content_rev` で見分けて捨て、ウィンドウが入力と合わせて（`merge.js`）保存し直す
 - `src/window.rs` — 付箋ウィンドウの生成・管理
 - `src/menu.rs` — アプリメニュー
 - `src/tray.rs` — システムトレイ
@@ -75,7 +76,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `capabilities/default.json` — Tauri v2 のパーミッション定義
 
 ### フロントエンド (`src/`)
-HTML はマークアップと `<style>` だけを持ち、スクリプトは同名の `.js` にある。すべて classic script で、`utils.js` → `i18n.js` →〔`markdown.js` → `note-lines.js` → `history.js`〕→ ページ固有の `.js` の順に読む（〔〕内は `note.html` だけ）。同一ページ内でグローバルスコープを共有する。
+HTML はマークアップと `<style>` だけを持ち、スクリプトは同名の `.js` にある。すべて classic script で、`utils.js` → `i18n.js` →〔`markdown.js` → `note-lines.js` → `history.js` → `merge.js`〕→ ページ固有の `.js` の順に読む（〔〕内は `note.html` だけ）。同一ページ内でグローバルスコープを共有する。
 
 この読み込み順は `eslint.config.mjs` にも書いてある。各 `.js` の `globals` が「そのファイルより先に読まれるファイルの識別子」だけを持つので、`settings.js` から `renderMarkdown` を呼ぶような誤りは `no-undef` で落ちる。`<script>` の並びを変えたら設定側も直すこと。
 
@@ -84,6 +85,7 @@ HTML はマークアップと `<style>` だけを持ち、スクリプトは同�
 - `trash.html` / `trash.js` — ゴミ箱ウィンドウ。削除した付箋の一覧・復元・全削除
 - `note-lines.js` — 付箋の編集で使う純粋関数（行頭マーカー長・リスト継続のプレフィックス・ブロック内オフセット・画像記法の検証と無害化・書記素分割）。DOM にもアプリの状態にも触らないので `tests/unit/` から `require` できる
 - `history.js` — 付箋の undo/redo 履歴（`createHistory`）と差分行検出（`firstDiffLine`）。DOM に触らないので `tests/unit/` から `require` できる。⌘Z/⌘⇧Z はネイティブメニュー（`src-tauri/src/menu.rs`）が拾い、`edit-history` イベント経由で `note.js` の `performUndo`/`performRedo` を呼ぶ
+- `merge.js` — CLI の編集と、付箋で保存前の入力を合わせる 3 方向マージ（`mergeContent`）と、合わせたあとのキャレット位置（`mapPosition`）。DOM に触らないので `tests/unit/` から `require` できる
 - `markdown.js` — Markdown レンダリング（`window.renderMarkdown`）。`note.js` の表示とテストで共有。`utils.js` の `escapeHtml()` に依存。各要素に `data-line`（フェンスは `data-line-end` も）を付け、ソース行と DOM 要素を対応づける
 - `utils.js` — 各 HTML 共通のユーティリティ（`escapeHtml` / toast など）
 - `i18n.js` — フロントエンド側 UI 文言（`window.I18N`）。`data-i18n` / `data-i18n-html` / `data-i18n-title` / `data-i18n-aria-label` / `data-i18n-doc-title` 属性を `applyDom()` が差し替える

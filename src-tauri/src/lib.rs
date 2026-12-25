@@ -8,6 +8,7 @@ mod inbox;
 mod macos_prefs;
 mod menu;
 pub mod model;
+mod note_edit;
 mod persistence;
 mod tray;
 mod window;
@@ -301,7 +302,7 @@ pub fn run() {
                 }
             }
 
-            // CLI の `add` で起動したときと、前回の終了間際に置かれた依頼が残っているとき
+            // CLI の依頼で起動したときと、前回の終了間際に置かれた依頼が残っているとき
             inbox::process(app.handle());
 
             Ok(())

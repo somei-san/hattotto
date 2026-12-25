@@ -52,7 +52,7 @@ brew install --cask somei-san/tap/hattotto
 
 ## Command Line
 
-Read and add notes from a terminal or an AI agent. Installing with Homebrew gives you the `hattotto` command.
+Read, add, edit and delete notes from a terminal or an AI agent. Installing with Homebrew gives you the `hattotto` command.
 
 ```bash
 hattotto list                         # List notes (id, color, first line)
@@ -60,9 +60,13 @@ hattotto list --json                  # JSON including the full text
 hattotto show 64d2b347                # Print one note (a unique prefix of the id is enough)
 hattotto add "Buy milk"               # Add a note and print its id
 hattotto add --color blue - < memo.md # Add a note from stdin
+hattotto check 64d2b347 milk          # Tick the checkbox that mentions "milk"
+hattotto uncheck 64d2b347 --line 3    # Untick the checkbox on line 3
+hattotto edit 64d2b347 "New text"     # Replace the whole text (- reads stdin)
+hattotto delete 64d2b347              # Move a note to the trash
 ```
 
-`add` starts the app if it isn't running.
+Commands that change notes start the app if it isn't running. If you are typing in the note, what you type on other lines is kept. You can undo `edit` and `check` with ⌘Z in that note. `delete` moves the note to the trash without asking, so restore it from there if you made a mistake (empty notes are not kept in the trash).
 
 ## Where data is stored
 
