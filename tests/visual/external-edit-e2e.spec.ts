@@ -85,6 +85,76 @@ test.describe("CLI による編集の取り込み", () => {
     await ctx.close();
   });
 
+  // 変換中の文字がどの行にあっても、変換を途切れさせず、確定した文字とチェックの両方が残る。
+  // 実機の WebKit は変換中の文字を DOM へ直接書き込むので、テキストノードを差し込んで模擬する
+  // （ime-composition-e2e.spec.ts の先頭コメント参照）
+  for (const [name, line, confirmed] of [
+    ["チェックする項目そのもの", 0, "- [x] 牛乳とり\n- [ ] 卵"],
+    ["別の項目", 1, "- [x] 牛乳\n- [ ] 卵とり"],
+  ] as const) {
+    test(`変換中に CLI でチェックしても入力が残る（${name}に入力中）`, async ({ browser }) => {
+      const { ctx, page } = await open(browser, LIST);
+      await placeCaret(page, line);
+      await page.evaluate(() => {
+        document.getElementById("markdown-view")!
+          .dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+        const range = window.getSelection()!.getRangeAt(0);
+        const node = document.createTextNode("とr");
+        range.insertNode(node);
+        window.getSelection()!.collapse(node, 2);
+        (window as any).__composingNode = node;
+      });
+
+      await externalEdit(page, LIST, LIST_CHECKED);
+      // 変換中の DOM を作り直すと変換が途切れるので、触らずに待つ
+      expect(await page.evaluate(() => (window as any).__composingNode.isConnected)).toBe(true);
+
+      await page.evaluate(() => document.getElementById("markdown-view")!
+        .dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "とり" })));
+      await expect.poll(() => getContent(page)).toBe(confirmed);
+      await expect(page.locator("#markdown-view")).toHaveText(/^牛乳(とり)?卵(とり)?$/);
+      await expect(page.locator('input[type="checkbox"]').first()).toBeChecked();
+      await expect.poll(async () => (await saves(page)).at(-1)).toEqual({ content: confirmed, rev: 1 });
+      expect(await getCaretPosition(page)).toEqual({ line, col: confirmed.split("\n")[line].length });
+      await ctx.close();
+    });
+
+    // こちらは合成イベントではなく、ブラウザ自身の変換処理を動かす（chromium にしか入口が無い）
+    test(`ブラウザの変換処理でも入力が残る（${name}に入力中）`, async ({ browser, browserName }) => {
+      test.skip(browserName !== "chromium", "変換を起こす CDP は chromium だけ");
+      const { ctx, page } = await open(browser, LIST);
+      const cdp = await ctx.newCDPSession(page);
+      const compose = (text: string) => cdp.send("Input.imeSetComposition", {
+        text, selectionStart: text.length, selectionEnd: text.length,
+      });
+      await placeCaret(page, line);
+      await compose("t");
+      await compose("と");
+      await externalEdit(page, LIST, LIST_CHECKED);
+      await compose("とr");
+      await compose("とり");
+      await expect(page.locator(`[data-line="${line}"]`).first()).toContainText("とり");
+      expect(await getContent(page)).toBe(LIST);
+
+      await cdp.send("Input.insertText", { text: "とり" });
+      await expect.poll(() => getContent(page)).toBe(confirmed);
+      await expect.poll(async () => (await saves(page)).at(-1)).toEqual({ content: confirmed, rev: 1 });
+      await ctx.close();
+    });
+  }
+
+  test("変換を取り消しても、CLI のチェックは残る", async ({ browser }) => {
+    const { ctx, page } = await open(browser, LIST);
+    await placeCaret(page, 1);
+    await page.evaluate(() => document.getElementById("markdown-view")!
+      .dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
+    await externalEdit(page, LIST, LIST_CHECKED);
+    await page.evaluate(() => document.getElementById("markdown-view")!
+      .dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "" })));
+    await expect.poll(() => getContent(page)).toBe(LIST_CHECKED);
+    await ctx.close();
+  });
+
   test("変換中に届いたまま閉じても、入力と CLI の編集の両方を保存する", async ({ browser }) => {
     const { ctx, page } = await open(browser, LIST);
     await placeCaret(page, 1);
