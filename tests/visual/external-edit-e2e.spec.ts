@@ -143,6 +143,90 @@ test.describe("CLI による編集の取り込み", () => {
     });
   }
 
+  // 入力の各段階に、CLI の保存（アプリ側）と知らせの到着（付箋側）を割り込ませた並びをすべて試す。
+  // 全体を 1 回の evaluate の中で進めるので、300ms の自動保存も含めて実時間のタイマーは割り込まず、
+  // 毎回同じ順序で動く（段階の間はマイクロタスクだけを挟む）
+  for (const [name, line, expected] of [
+    ["チェックする項目そのもの", 0, "- [x] 牛乳あいとり\n- [ ] 卵"],
+    ["別の項目", 1, "- [x] 牛乳\n- [ ] 卵あいとり"],
+  ] as const) {
+    test(`どのタイミングでチェックが届いても、入力もチェックも残る（${name}に入力中）`, async ({ browser }) => {
+      const ctx = await browser.newContext({ viewport: { width: 300, height: 350 } });
+      const page = await ctx.newPage();
+      await injectNoteMock(page, { content: LIST });
+      // 保存を受けるアプリ側の代わり。番号が合わない保存は捨てる
+      // （commands.rs の update_note_content_data。Rust の単体テストで固定している）
+      await page.addInitScript((content) => {
+        const app = { content, rev: 0 };
+        (window as any).__app = app;
+        const core = (window as any).__TAURI__.core;
+        const invoke = core.invoke;
+        core.invoke = (cmd: string, args: any) => {
+          if (cmd === "update_note_content" && args.rev === app.rev) app.content = args.content;
+          return invoke(cmd, args);
+        };
+      }, LIST);
+      await page.goto("/note.html?id=test-note-id");
+      await page.waitForLoadState("networkidle");
+
+      const result = await page.evaluate(async ({ list, line, expected }) => {
+        const w = window as any;
+        const app = w.__app;
+        const view = document.getElementById("markdown-view")!;
+        const compose = (type: string, data = "") =>
+          view.dispatchEvent(new CompositionEvent(type, { bubbles: true, data }));
+        const type = (data: string) => view.dispatchEvent(
+          new InputEvent("beforeinput", { inputType: "insertText", data, bubbles: true, cancelable: true }));
+        const steps = [
+          () => type("あ"),
+          () => w.flushContent(),
+          () => type("い"),
+          () => compose("compositionstart"),
+          () => {
+            const node = document.createTextNode("とr");
+            window.getSelection()!.getRangeAt(0).insertNode(node);
+            window.getSelection()!.collapse(node, 2);
+          },
+          () => compose("compositionend", "とり"),
+          () => w.flushContent(),
+        ];
+        const cliSaves = (edit: (content: string) => string) => {
+          const base = app.content;
+          app.content = edit(base);
+          app.rev += 1;
+          return { base, content: app.content, rev: app.rev };
+        };
+        const deliver = (payload: unknown) => {
+          for (const handler of w.__appWindowListeners["note-content-edited"]) handler({ payload });
+        };
+
+        const failures: unknown[] = [];
+        let cases = 0;
+        for (let saved = 0; saved <= steps.length; saved++) {
+          for (let delivered = saved; delivered <= steps.length; delivered++) {
+            deliver(cliSaves(() => list));
+            if (w.getRawContent() !== list) throw new Error("前の並びから戻せていない");
+            w.placeCaretAtRaw(line, null);
+            let payload;
+            for (let i = 0; i <= steps.length; i++) {
+              if (i === saved) payload = cliSaves((content) => content.replace("- [ ] 牛乳", "- [x] 牛乳"));
+              if (i === delivered) deliver(payload);
+              steps[i]?.();
+              await Promise.resolve();
+            }
+            cases++;
+            const actual = { note: w.getRawContent(), app: app.content };
+            if (actual.note !== expected || actual.app !== expected) failures.push({ saved, delivered, ...actual });
+          }
+        }
+        return { cases, failures };
+      }, { list: LIST, line, expected });
+
+      expect(result).toEqual({ cases: 36, failures: [] });
+      await ctx.close();
+    });
+  }
+
   test("変換を取り消しても、CLI のチェックは残る", async ({ browser }) => {
     const { ctx, page } = await open(browser, LIST);
     await placeCaret(page, 1);
