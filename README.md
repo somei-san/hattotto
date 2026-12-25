@@ -68,18 +68,10 @@ hattotto delete 64d2b347              # Move a note to the trash
 
 Commands that change notes start the app if it isn't running. If you are typing in the note, what you type on other lines is kept. You can undo `edit` and `check` with ⌘Z in that note. `delete` moves the note to the trash without asking, so restore it from there if you made a mistake (empty notes are not kept in the trash).
 
-### Let AI agents use it
-
-Having the command installed is not enough for an agent to know about `hattotto`. Install the skill (instructions written for agents) and you can just say "put that on a sticky note". It works with Claude Code, Codex and others, and needs Node.js.
-
-```bash
-npx skills add somei-san/hattotto --skill hattotto-sticky-notes -g
-```
-
-If you don't use skills, add this line to `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md` instead.
+An AI agent won't notice the command just because it is installed. Add this line to your `CLAUDE.md` or `AGENTS.md`, and you can simply ask it to "put that on a sticky note".
 
 ```markdown
-Use the `hattotto` command to read and edit the sticky notes on my desktop. Run `hattotto --help` for usage.
+Use the `hattotto` command to read and change the sticky notes on my desktop. See `hattotto --help`.
 ```
 
 ## Where data is stored
