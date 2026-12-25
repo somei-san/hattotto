@@ -54,7 +54,7 @@ fn images_dir(dir: &Path) -> PathBuf {
 /// tmp 名は書き込みごとには変えない。クラッシュで残った tmp が溜まるのを避けるためで、
 /// 使い回しても衝突しないのは、プロセス ID で他プロセスと分かれ、同一プロセス内では
 /// Tauri コマンドがメインスレッドで直列に実行されるからである。
-fn atomic_write(path: &Path, data: &str) -> Result<(), String> {
+pub(crate) fn atomic_write(path: &Path, data: &str) -> Result<(), String> {
     // 保存先ディレクトリが起動後に消されても、次の保存で作り直して復帰できるようにする。
     // 作成に失敗しても直後の File::create が理由付きで失敗するので、ここでは握り潰す
     if let Some(parent) = path.parent() {

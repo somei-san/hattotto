@@ -1,8 +1,10 @@
 mod autostart;
+mod cli;
 mod commands;
 mod context_menu;
 mod i18n;
 mod image_actions;
+mod inbox;
 mod macos_prefs;
 mod menu;
 pub mod model;
@@ -28,6 +30,14 @@ use window::{create_note_with_window, open_note_window, reopen_notes};
 // ── App Entry ───────────────────────────────────────────────
 
 pub fn run() {
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    if let Some(code) = cli::run(&args) {
+        std::process::exit(code);
+    }
+
     macos_prefs::disable_press_and_hold();
 
     let data_dir = persistence::data_dir();
@@ -70,7 +80,15 @@ pub fn run() {
         // 2 個目のインスタンスは同じ notes.json を別々に書き戻して互いの変更を消すため、
         // 起動そのものを止める。データディレクトリに触る前に終了させる必要があるので、
         // このプラグインは他より先に登録する
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if argv.iter().any(|arg| arg == inbox::PROCESS_INBOX_ARG) {
+                // ここはメインスレッドではない。付箋の一覧はメインスレッドだけが書き換える
+                let handle = app.clone();
+                if let Err(e) = app.run_on_main_thread(move || inbox::process(&handle)) {
+                    log::error!("Failed to process inbox: {e}");
+                }
+                return;
+            }
             reopen_notes(app);
         }))
         .plugin(tauri_plugin_autostart::init(
@@ -267,7 +285,10 @@ pub fn run() {
                 if let Err(e) = save_notes(&state, &notes) {
                     log::error!("save notes error: {}", e);
                 }
-            } else if notes.is_empty() && !autostart::launched_from_autostart(std::env::args()) {
+            } else if notes.is_empty()
+                && !autostart::launched_from_autostart(std::env::args())
+                && inbox::pending(&state.data_dir).is_empty()
+            {
                 // 付箋 0 件のまま起動すると、ウィンドウが 1 枚も無く操作の入口が
                 // メニューバーとアプリメニューしか残らない。トレイアイコンは設定で
                 // 消せるので、1 枚作って必ず入口を用意する。
@@ -279,6 +300,9 @@ pub fn run() {
                     open_note_window(app.handle(), note);
                 }
             }
+
+            // CLI の `add` で起動したときと、前回の終了間際に置かれた依頼が残っているとき
+            inbox::process(app.handle());
 
             Ok(())
         })

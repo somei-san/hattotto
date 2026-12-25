@@ -63,6 +63,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `src/model.rs` — データモデル（`Note` / `Settings`）と `AppState`
 - `src/commands.rs` — Tauri コマンド定義
 - `src/persistence.rs` — JSON ファイルの読み書き（notes / settings / trash）
+- `src/cli.rs` — コマンドライン（`hattotto list` / `show` / `add`）。`run()` の先頭で引数を見て、コマンドならアプリを起動せずに終わる
+- `src/inbox.rs` — CLI の `add` からアプリへの受け渡し。CLI は `inbox/<id>.json` に依頼を置くだけで、`notes.json` は必ずアプリが書く（CLI が直接書くと、起動中のアプリが次の保存で上書きして消す）
 - `src/window.rs` — 付箋ウィンドウの生成・管理
 - `src/menu.rs` — アプリメニュー
 - `src/tray.rs` — システムトレイ
