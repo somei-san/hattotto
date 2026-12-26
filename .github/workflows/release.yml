@@ -75,7 +75,7 @@ jobs:
 
             url "https://github.com/somei-san/hattotto/releases/download/v#{version}/${DMG_NAME}"
             name "Hattotto"
-            desc "Stickies-style sticky notes desktop app"
+            desc "Stickies-style sticky notes with a command-line tool for AI agents"
             homepage "https://github.com/somei-san/hattotto"
 
             depends_on :macos
@@ -92,6 +92,9 @@ jobs:
             caveats <<~EOS
               #{token} is not signed with an Apple Developer ID.
               The quarantine attribute has been automatically removed during installation.
+
+              To let AI agents use your sticky notes, add this line to CLAUDE.md or AGENTS.md:
+                Use the hattotto command to read and change the sticky notes on my desktop. See hattotto --help.
             EOS
           end
           CASK_EOF

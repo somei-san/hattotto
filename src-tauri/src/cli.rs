@@ -12,7 +12,8 @@ use crate::note_edit::{set_checked, CheckTarget};
 use crate::persistence::{self, load_notes, Loaded};
 
 const USAGE: &str = "\
-Hattotto - sticky notes
+Hattotto - sticky notes on the Mac desktop
+People and AI agents can read and change the user's notes with these commands.
 
 Usage:
   hattotto list [--json]                 List notes
@@ -25,6 +26,10 @@ Usage:
   hattotto uncheck <id> <item>           Untick a checkbox (--line works too)
   hattotto delete <id>                   Move a note to the trash
   hattotto --help | --version
+
+Notes are Markdown, and a checkbox is a line like: - [ ] Buy milk
+Use check / uncheck to change a checkbox. edit replaces the whole note, so run
+show first and pass the full text back. delete does not ask for confirmation.
 
 Without a command, the app itself starts.
 Colors: yellow, blue, green, pink, purple, gray, random (default: the app's setting)

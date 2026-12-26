@@ -21,6 +21,7 @@ The main differences from macOS Stickies
   - Handy when you open it from a launcher (Alfred and friends) or Mission Control!
 - Deleted notes can be restored from the trash
 - The buttons you reach for can be shown right on the note
+- Read and write notes from the [command line](#command-line), or ask an AI agent to "put that on a sticky note"
 
 ## Features
 
@@ -34,6 +35,7 @@ The main differences from macOS Stickies
 - 🔍 Per-note zoom (⌘+ / ⌘- / ⌘0)
 - 🧲 Gather scattered notes around the focused one without overlapping (View menu / menu bar / right-click)
 - 📌 The menu bar icon offers a new note, bringing all notes to the front, arranging, the trash, settings and help
+- ⌨️ List, add, edit, check off and delete notes with the `hattotto` command, from a terminal or an AI agent
 - 🌐 Japanese and English UI, following the OS locale or pinned in settings
 - ⚙️ Settings for the default color, opacity, zoom for new notes, which buttons to show, delete confirmation, menu bar icon visibility and start at login
 
@@ -67,6 +69,12 @@ hattotto delete 64d2b347              # Move a note to the trash
 ```
 
 Commands that change notes start the app if it isn't running. If you are typing in the note, what you type on other lines is kept. You can undo `edit` and `check` with ⌘Z in that note. `delete` moves the note to the trash without asking, so restore it from there if you made a mistake (empty notes are not kept in the trash).
+
+An AI agent won't notice the command just because it is installed. Add this line to your `CLAUDE.md` or `AGENTS.md`, and you can simply ask it to "put that on a sticky note".
+
+```markdown
+Use the `hattotto` command to read and change the sticky notes on my desktop. See `hattotto --help`.
+```
 
 ## Where data is stored
 
