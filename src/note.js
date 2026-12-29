@@ -140,6 +140,8 @@ function applySettings(s) {
   newBtn.style.display = s.show_new_button === false ? 'none' : '';
   colorBtn.style.display = s.show_color_button === false ? 'none' : '';
   arrangeBtn.style.display = s.show_arrange_button === false ? 'none' : '';
+  showFormatBar = s.show_format_bar === true;
+  updateFormatBar();
 }
 
 // ── Toggle Pin State ────────────────────────────
@@ -2325,6 +2327,143 @@ document.addEventListener('keydown', (e) => {
   mdView.blur();
 });
 
+// ── 書式（右クリックの「書式」と書式バー） ─────────────────
+const formatBar = document.getElementById('format-bar');
+const formatButtons = [...formatBar.querySelectorAll('[data-format]')];
+let showFormatBar = false;
+let windowActive = document.hasFocus();
+let formatBarShownAt = 0;
+// 付箋をクリックして選んだときにバーが出る。同じクリックが、出たばかりのボタンに当たって
+// 書式が付くのを防ぐ
+const FORMAT_BAR_GUARD_MS = 300;
+
+/** 書式を付ける対象の行。コードブロック・水平線・画像だけの行には書式が無い。空行は、選択が
+ * その 1 行だけのとき（これから書く行をリストにする等）に限り対象にする。 */
+function formatTargetLines({ start, end }) {
+  const lines = getLines();
+  const isCaret = start.line === end.line && start.col === end.col;
+  // 次の行の先頭で終わる選択（トリプルクリック等）は、その行を選んでいるようには見えない
+  const last = end.line > start.line && end.col === 0 ? end.line - 1 : end.line;
+  const targets = [];
+  for (let i = start.line; i <= last; i++) {
+    if (isFenceLine(lines, i) || isImageOnlyLine(lines[i])) continue;
+    // 空の行で太字を押した直後の `**|**` は、水平線と同じ形でも、これから打つ文字の書式
+    if (isHrLine(i) && !(isCaret && inlineFormatsAt(lines[i], start.col, end.col).formats.length > 0)) continue;
+    if (lines[i].trim() === '' && last > start.line) continue;
+    targets.push(i);
+  }
+  return targets;
+}
+
+/** 行 i のうち、選択 bounds に入っている raw の範囲。 */
+function formatRangeInLine({ start, end }, i) {
+  return [i === start.line ? start.col : 0, i === end.line ? end.col : getLines()[i].length];
+}
+
+/** 文字の書式の対象になる行。選択しているのが空白や行頭マーカーだけの行は除く。 */
+function inlineTargetLines(bounds, targets) {
+  if (boundsAreDegenerate(bounds)) return targets;
+  return targets.filter((i) => {
+    const { start, end } = inlineFormatsAt(getLines()[i], ...formatRangeInLine(bounds, i));
+    return end > start;
+  });
+}
+
+/** bounds にすべてかかっている書式の名前。 */
+function activeFormats(bounds) {
+  const targets = formatTargetLines(bounds);
+  if (targets.length === 0) return [];
+  const lines = getLines();
+  const line = lineFormatOf(lines[targets[0]]);
+  const active = line && targets.every((i) => lineFormatOf(lines[i]) === line) ? [line] : [];
+  const perLine = inlineTargetLines(bounds, targets)
+    .map((i) => inlineFormatsAt(lines[i], ...formatRangeInLine(bounds, i)).formats);
+  if (perLine.length === 0) return active;
+  return active.concat(INLINE_FORMATS.filter((f) => perLine.every((formats) => formats.includes(f))));
+}
+
+/** 今の選択・キャレット。本文にキャレットが無ければ null。 */
+function currentFormatBounds() {
+  try {
+    return resolveEditableBounds();
+  } catch (err) {
+    console.error('format bounds resolve failed:', err);
+    return null;
+  }
+}
+
+/** bounds の書式を切り替える。すべてに付いていれば外し、そうでなければ全体に付ける。 */
+function toggleFormat(format, bounds) {
+  const targets = formatTargetLines(bounds);
+  if (targets.length === 0) return;
+  const on = !activeFormats(bounds).includes(format);
+  const lines = getLines();
+  const isCaret = boundsAreDegenerate(bounds);
+  const next = { start: { ...bounds.start }, end: { ...bounds.end } };
+
+  if (INLINE_FORMATS.includes(format)) {
+    for (const i of inlineTargetLines(bounds, targets)) {
+      const [from, to] = formatRangeInLine(bounds, i);
+      const caretOffset = from - inlineFormatsAt(lines[i], from, to).start;
+      const result = setInlineFormat(lines[i], from, to, format, on);
+      if (!result) continue;
+      lines[i] = result.text;
+      if (isCaret) {
+        const col = Math.min(Math.max(result.start + caretOffset, result.start), result.end);
+        next.start.col = next.end.col = col;
+        continue;
+      }
+      if (i === bounds.start.line) next.start.col = result.start;
+      if (i === bounds.end.line) next.end.col = result.end;
+    }
+  } else {
+    for (const i of targets) {
+      const before = lines[i];
+      lines[i] = setLineFormat(before, on ? format : null);
+      const moved = (col) => markerLength(lines[i]) + Math.max(0, col - markerLength(before));
+      if (i === bounds.start.line) next.start.col = moved(bounds.start.col);
+      if (i === bounds.end.line) next.end.col = moved(bounds.end.col);
+    }
+  }
+  if (lines.join('\n') === rawContent) return;
+
+  withUndoCheckpoint(() => {
+    applyLines(lines, next.start.line, next.start.col, { suppressReveal: !isCaret });
+  });
+  if (!isCaret) selectRawRange(next.start.line, next.start.col, next.end.line, next.end.col);
+  updateFormatBar();
+}
+
+/** 書式バーの表示と、押された状態を今の選択に合わせる。操作中の付箋にだけ出す。 */
+function updateFormatBar() {
+  const visible = showFormatBar && windowActive && !isPreview;
+  if (visible && formatBar.hidden) formatBarShownAt = performance.now();
+  formatBar.hidden = !visible;
+  if (!visible || composing) return;
+  const bounds = currentFormatBounds();
+  const active = bounds ? activeFormats(bounds) : [];
+  const disabled = !!bounds && formatTargetLines(bounds).length === 0;
+  for (const btn of formatButtons) {
+    btn.setAttribute('aria-pressed', String(active.includes(btn.dataset.format)));
+    btn.disabled = disabled;
+  }
+}
+
+window.addEventListener('focus', () => { windowActive = true; updateFormatBar(); });
+window.addEventListener('blur', () => { windowActive = false; updateFormatBar(); });
+document.addEventListener('selectionchange', updateFormatBar);
+
+// 押しても本文の選択とフォーカスを失わないようにする
+formatBar.addEventListener('mousedown', (e) => e.preventDefault());
+formatBar.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-format]');
+  if (!btn || composing || performance.now() - formatBarShownAt < FORMAT_BAR_GUARD_MS) return;
+  // 本文にキャレットが無ければ、最後の行に付ける
+  if (!selectedImage && !currentSelectionRange()) placeCaretAtRaw(getLines().length - 1, null);
+  const bounds = currentFormatBounds();
+  if (bounds) toggleFormat(btn.dataset.format, bounds);
+});
+
 // ── Selection → 生 Markdown の写像 ─────────────────
 // 描画部分（markdown-view）の選択から、対応する生 Markdown の範囲を求める。beforeinput の
 // insertText/deleteContent・通常コピー（text/html + text/plain）・「Markdown をコピー」
@@ -3867,6 +4006,35 @@ window.addEventListener('beforeunload', () => {
 });
 
 // ── Context Menu (native via Tauri) ──────────────────
+// メニューの「書式」を付ける対象 { content, bounds }。メニューを開いている間に DOM 選択が
+// 変わりうるので、開く時点の位置を覚えておく。付けられる所で開いていなければ null
+let pendingFormat = null;
+
+/** 右クリックした所に書式を付ける対象を決める。WebKit は右クリックで語を選ぶか、選択の中なら
+ * 選択を保つので、その選択を使う。選択から離れた行を押したときだけ、押した所へキャレットを移す。 */
+function formatTargetForMenu(e) {
+  if (composing || !mdView.contains(e.target) || e.target.closest('img')) return null;
+  let bounds = currentFormatBounds();
+  const point = domPointFromClientPoint(e.clientX, e.clientY);
+  const clicked = point && mdView.contains(point.node)
+    ? resolveSelectionPoint(point.node, point.offset, false) : null;
+  if (clicked && (!bounds || clicked.line < bounds.start.line || clicked.line > bounds.end.line)) {
+    placeCaretAtRaw(clicked.line, clicked.col);
+    bounds = currentFormatBounds();
+  }
+  if (!bounds || formatTargetLines(bounds).length === 0) return null;
+  return { content: rawContent, bounds };
+}
+
+unlisteners.push(appWindow.listen('ctx-format', (e) => {
+  const target = pendingFormat;
+  pendingFormat = null;
+  if (!target || composing) return;
+  // 開いている間に CLI の編集で本文が変わっていたら、覚えた位置は使えない
+  const bounds = target.content === rawContent ? target.bounds : currentFormatBounds();
+  if (bounds) toggleFormat(e.payload, bounds);
+}));
+
 document.addEventListener('contextmenu', async (e) => {
   if (e.shiftKey) return;
   e.preventDefault();
@@ -3894,6 +4062,11 @@ document.addEventListener('contextmenu', async (e) => {
     console.error('resolve selection for context menu failed:', err);
   }
   if (!hasSelection) pendingMarkdownCopy = null;
+  pendingFormat = formatTargetForMenu(e);
+  const format = {
+    enabled: !!pendingFormat,
+    active: pendingFormat ? activeFormats(pendingFormat.bounds) : [],
+  };
   // メニューから削除が選ばれてもよいように、開く前に保存を済ませておく
   await flushContent();
   const img = e.target.closest('img[data-rel-src]');
@@ -3905,6 +4078,7 @@ document.addEventListener('contextmenu', async (e) => {
     currentColor: currentColor,
     imagePath,
     hasSelection,
+    format,
   }).catch(e => console.error('context menu failed:', e));
 });
 

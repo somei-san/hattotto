@@ -18,6 +18,10 @@ const markdown = {
   lineConversionOccurred: "readonly",
   inlineKindCounts: "readonly",
   CODE_RE: "readonly",
+  BOLD_ITALIC_RE: "readonly",
+  BOLD_RE: "readonly",
+  ITALIC_RE: "readonly",
+  DEL_RE: "readonly",
 };
 const noteLines = {
   blockOffset: "readonly",
@@ -39,6 +43,11 @@ const noteLines = {
   resolveMarkerRun: "readonly",
   toggleEmphasisMarkers: "readonly",
   cycleMarkerRun: "readonly",
+  INLINE_FORMATS: "readonly",
+  lineFormatOf: "readonly",
+  setLineFormat: "readonly",
+  inlineFormatsAt: "readonly",
+  setInlineFormat: "readonly",
   isValidImageRelPath: "readonly",
   rewriteImageWidth: "readonly",
   stripFileExtension: "readonly",

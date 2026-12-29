@@ -28,6 +28,7 @@ The main differences from macOS Stickies
 - 📋 Markdown support
   - 👀 Markdown syntax shows only for the bold text or link under the cursor — everything else stays rendered
   - ✏️ Input help, such as continuing a list on Enter
+  - 🖍️ No need to know the syntax: pick bold, headings, checkboxes and more from Format in the right-click menu, or from a format bar below the note (turn it on in settings)
   - 🔗 Pasted rich text becomes Markdown
 - 🪟 Clicking one note brings every note to the front
 - 🎨 Six color themes
@@ -37,7 +38,7 @@ The main differences from macOS Stickies
 - 📌 The menu bar icon offers a new note, bringing all notes to the front, arranging, the trash, settings and help
 - ⌨️ List, add, edit, check off and delete notes with the `hattotto` command, from a terminal or an AI agent
 - 🌐 Japanese and English UI, following the OS locale or pinned in settings
-- ⚙️ Settings for the default color, opacity, zoom for new notes, which buttons to show, delete confirmation, menu bar icon visibility and start at login
+- ⚙️ Settings for the default color, opacity, zoom for new notes, which buttons to show, the format bar, delete confirmation, menu bar icon visibility and start at login
 
 ## Install
 

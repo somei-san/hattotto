@@ -24,6 +24,18 @@ const I18N_TABLE = {
   arrangeNotes: { ja: '付箋を整列', en: 'Arrange notes' },
   color: { ja: '色', en: 'Color' },
 
+  // 書式バー（note.html）。右クリックの「書式」は src-tauri/src/i18n.rs
+  formatBarAriaLabel: { ja: '書式', en: 'Format' },
+  formatHeading: { ja: '見出し', en: 'Heading' },
+  formatBold: { ja: '太字', en: 'Bold' },
+  formatItalic: { ja: '斜体', en: 'Italic' },
+  formatStrike: { ja: '取り消し線', en: 'Strikethrough' },
+  formatBullet: { ja: '箇条書き', en: 'Bulleted list' },
+  formatCheck: { ja: 'チェックボックス', en: 'Checkbox' },
+  formatOrdered: { ja: '番号リスト', en: 'Numbered list' },
+  formatQuote: { ja: '引用', en: 'Quote' },
+  formatCode: { ja: 'コード', en: 'Code' },
+
   // ── settings.html ──────────────────────────────────
   settingsDocTitle: { ja: '貼っとっと — 設定', en: 'Hattotto — Settings' },
   tabSettings: { ja: '設定', en: 'Settings' },
@@ -46,6 +58,7 @@ const I18N_TABLE = {
   toggleShowNew: { ja: '新しい付箋ボタンを表示', en: 'Show new note button' },
   toggleShowColor: { ja: 'カラーボタンを表示', en: 'Show color button' },
   toggleShowArrange: { ja: '整列ボタンを表示', en: 'Show arrange button' },
+  toggleShowFormatBar: { ja: '付箋の下に書式バーを表示', en: 'Show the format bar below the note' },
 
   sectionConfirmDelete: { ja: '削除確認', en: 'Delete Confirmation' },
   toggleConfirmDelete: { ja: '付箋削除時に確認する', en: 'Confirm before deleting a note' },

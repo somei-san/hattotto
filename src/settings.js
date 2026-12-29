@@ -13,6 +13,7 @@ let currentShowPin = true;
 let currentShowNew = true;
 let currentShowColor = true;
 let currentShowArrange = true;
+let currentShowFormatBar = false;
 let currentConfirmDelete = true;
 let currentAutostart = false;
 let currentShowTray = true;
@@ -27,6 +28,7 @@ let saved = {
   bringAll: currentBringAll, showPin: currentShowPin,
   showNew: currentShowNew, showColor: currentShowColor,
   showArrange: currentShowArrange,
+  showFormatBar: currentShowFormatBar,
   confirmDelete: currentConfirmDelete,
   autostart: currentAutostart,
   showTray: currentShowTray,
@@ -44,6 +46,7 @@ function checkDirty() {
     || currentShowNew !== saved.showNew
     || currentShowColor !== saved.showColor
     || currentShowArrange !== saved.showArrange
+    || currentShowFormatBar !== saved.showFormatBar
     || currentConfirmDelete !== saved.confirmDelete
     || currentAutostart !== saved.autostart
     || currentShowTray !== saved.showTray
@@ -59,6 +62,7 @@ function snapshotSaved() {
     bringAll: currentBringAll, showPin: currentShowPin,
     showNew: currentShowNew, showColor: currentShowColor,
     showArrange: currentShowArrange,
+    showFormatBar: currentShowFormatBar,
     confirmDelete: currentConfirmDelete,
     autostart: currentAutostart,
     showTray: currentShowTray,
@@ -131,6 +135,7 @@ saveBtn.addEventListener('click', async () => {
       showNewButton: currentShowNew,
       showColorButton: currentShowColor,
       showArrangeButton: currentShowArrange,
+      showFormatBar: currentShowFormatBar,
       confirmBeforeDelete: currentConfirmDelete,
       showTrayIcon: currentShowTray,
       language: currentLanguage,
@@ -159,6 +164,7 @@ saveBtn.addEventListener('click', async () => {
       show_new_button: currentShowNew,
       show_color_button: currentShowColor,
       show_arrange_button: currentShowArrange,
+      show_format_bar: currentShowFormatBar,
       confirm_before_delete: currentConfirmDelete,
       show_tray_icon: currentShowTray,
       language: currentLanguage,
@@ -267,6 +273,13 @@ showArrangeToggle.addEventListener('change', () => {
   checkDirty();
 });
 
+// ── Show Format Bar Toggle ──────────────────────────────
+const showFormatBarToggle = document.getElementById('show-format-bar-toggle');
+showFormatBarToggle.addEventListener('change', () => {
+  currentShowFormatBar = showFormatBarToggle.checked;
+  checkDirty();
+});
+
 // ── Confirm Delete Toggle ──────────────────────────────
 const confirmDeleteToggle = document.getElementById('confirm-delete-toggle');
 confirmDeleteToggle.addEventListener('change', () => {
@@ -347,6 +360,9 @@ async function init() {
 
   currentShowArrange = s.show_arrange_button !== false;
   showArrangeToggle.checked = currentShowArrange;
+
+  currentShowFormatBar = s.show_format_bar === true;
+  showFormatBarToggle.checked = currentShowFormatBar;
 
   currentConfirmDelete = s.confirm_before_delete !== false;
   confirmDeleteToggle.checked = currentConfirmDelete;

@@ -727,5 +727,6 @@ if (typeof module !== 'undefined') {
   module.exports = {
     renderMarkdown, inlineMarkdown, inlineSegments, parseImageAlt, scanFenceRanges, isRevealableKind,
     classifyLine, lineConversionOccurred, inlineKindCounts, CODE_RE,
+    BOLD_ITALIC_RE, BOLD_RE, ITALIC_RE, DEL_RE,
   };
 }

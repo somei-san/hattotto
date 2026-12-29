@@ -540,6 +540,235 @@ function cycleMarkerRun(text, start, end, marker) {
   return rewriteMarkerRun(text, run, nextN, marker);
 }
 
+// ── 書式の付け外し（右クリックの「書式」と書式バー） ──────────────────
+// ⌘B/⌘I・マーカー打鍵と違い、Markdown の記号を意識しない人が使うので、既にある装飾を割らない。
+// 装飾の一部だけを選んでいれば装飾全体に広げ、重なった装飾は決まった順（`~~***`x`***~~`）に
+// 書き直す。
+
+const LINE_FORMAT_MARKERS = { heading: '# ', bullet: '- ', check: '- [ ] ', ordered: '1. ', quote: '> ' };
+const INLINE_FORMATS = ['bold', 'italic', 'strike', 'code'];
+
+/** 行頭マーカーの書式名（LINE_FORMAT_MARKERS のキー）。マーカーが無ければ null。 */
+function lineFormatOf(line) {
+  const marker = line.slice(0, markerLength(line)).trimStart();
+  if (marker === '') return null;
+  if (marker.startsWith('#')) return 'heading';
+  if (marker.startsWith('>')) return 'quote';
+  if (/^\d/.test(marker)) return 'ordered';
+  return marker.includes('[') ? 'check' : 'bullet';
+}
+
+/** 行頭マーカーを format のものに替える（null なら外す）。字下げは残すが、見出しは字下げすると
+ * 見出しとして描画されないので詰める。 */
+function setLineFormat(line, format) {
+  if (lineFormatOf(line) === format) return line;
+  const indent = format === 'heading' ? '' : line.match(/^ */)[0];
+  return indent + (LINE_FORMAT_MARKERS[format] ?? '') + line.slice(markerLength(line));
+}
+
+/** pos から外側（dir: -1 なら左、1 なら右）に接しているマーカー 1 組分を読む。無ければ ''。 */
+function adjacentMarker(text, pos, dir) {
+  const char = dir < 0 ? text[pos - 1] : text[pos];
+  if (char !== '*' && char !== '~' && char !== '`') return '';
+  const n = dir < 0 ? markerRunBefore(text, pos, char) : markerRunAfter(text, pos, char);
+  return char.repeat(n);
+}
+
+/** マーカーの並びが表す書式。装飾として解釈されない並び（`~`・`****` 等）は null。 */
+function formatsOfMarker(marker) {
+  return { '*': ['italic'], '**': ['bold'], '***': ['bold', 'italic'], '~~': ['strike'], '`': ['code'] }[marker] ?? null;
+}
+
+/** text 全体が marker で囲まれた 1 つの装飾か。`**a** b **c**` のように、別々の装飾が両端に
+ * あるだけなら false。 */
+function isSingleDecoration(text, marker) {
+  // 描画（inlineMarkdown）と同じく、先に解決される記法の中身は記号として読まない
+  const mask = (m) => 'x'.repeat(m.length);
+  let target = marker === '`' ? text : text.replace(CODE_RE, mask);
+  if (marker === '*') target = target.replace(BOLD_ITALIC_RE, mask).replace(BOLD_RE, mask);
+  const re = { '*': ITALIC_RE, '**': BOLD_RE, '***': BOLD_ITALIC_RE, '~~': DEL_RE, '`': CODE_RE }[marker];
+  return !!re && target.match(re)?.[0] === target;
+}
+
+/** text 全体を囲む装飾を外側から剥がす。start/end は text の中での中身の範囲。 */
+function peelDecorations(text) {
+  const formats = [];
+  let start = 0;
+  let end = text.length;
+  for (;;) {
+    const marker = adjacentMarker(text, start, 1);
+    const found = formatsOfMarker(marker);
+    if (!found || found.some((f) => formats.includes(f))) break;
+    if (!isSingleDecoration(text.slice(start, end), marker)) break;
+    formats.push(...found);
+    start += marker.length;
+    end -= marker.length;
+  }
+  return { start, end, formats };
+}
+
+/** formats で content を囲む。start/end は返す text の中での content の範囲。 */
+function wrapWithFormats(content, formats) {
+  const stars = (formats.includes('bold') ? 2 : 0) + (formats.includes('italic') ? 1 : 0);
+  const open = (formats.includes('strike') ? '~~' : '') + '*'.repeat(stars) + (formats.includes('code') ? '`' : '');
+  const text = open + content + [...open].reverse().join('');
+  return { text, start: open.length, end: open.length + content.length };
+}
+
+/** 1 つのリンクだけの text を、表示文字とその前後に分ける。リンクでなければ null。 */
+function splitLink(text) {
+  const m = text.match(/^(\[)([^\]]*)(\]\(https?:\/\/[^)]+\))$/);
+  return m && { open: m[1], label: m[2], close: m[3] };
+}
+
+/** content を装飾の単位に分け、それぞれにかかっている書式を求める。 */
+function decorationPieces(content) {
+  return inlineSegments(content).map((seg) => {
+    const raw = content.slice(seg.srcStart, seg.srcEnd);
+    const peeled = peelDecorations(raw);
+    const link = splitLink(raw.slice(peeled.start, peeled.end));
+    const formats = link ? [...peeled.formats, ...peelDecorations(link.label).formats] : peeled.formats;
+    return { raw, start: seg.srcStart, end: seg.srcEnd, kind: seg.kind, formats, visibleText: seg.visibleText };
+  });
+}
+
+/**
+ * 選択（start === end ならキャレット）にかかっている文字の書式を求める。装飾・リンクの一部にだけ
+ * かかっていれば全体へ広げる。装飾の範囲は必ず inlineSegments の結果で決める（両隣の記号だけを
+ * 見ると、`**a**と**b**` の「と」が太字に見える）。
+ *
+ * @param {string} text raw 行
+ * @param {number} start
+ * @param {number} end
+ * @returns {{ outerStart: number, outerEnd: number, start: number, end: number, formats: string[] }}
+ *   formats は範囲全体にかかっている書式。outer はそれを囲むマーカー込み、start/end は中身の範囲
+ */
+function inlineFormatsAt(text, start, end) {
+  const base = markerLength(text);
+  const pieces = decorationPieces(text.slice(base));
+  const isCaret = start === end;
+  let s = Math.max(start, base);
+  let e = Math.max(end, base);
+  for (const piece of pieces) {
+    if (piece.kind == null || piece.kind === 'image') continue;
+    let from = piece.start + base;
+    const to = piece.end + base;
+    // 裸の URL のセグメントは、直前の 1 文字を含むことがある
+    if (piece.kind === 'bareurl' && piece.formats.length === 0) from += Math.max(0, piece.raw.search(/https?:/));
+    // 装飾はキャレットが端に触れていれば対象（打つと装飾の中に入る）。リンクは中にあるときだけ
+    const touches = isCaret && piece.formats.length > 0 ? s >= from && s <= to
+      : isCaret ? s > from && s < to
+        : s < to && e > from;
+    if (!touches) continue;
+    s = Math.min(s, from);
+    e = Math.max(e, to);
+    if (isCaret) break; // 装飾どうしの境目では左を採る（revealTargetAt と同じ）
+  }
+
+  if (s === e) {
+    // どの装飾にも触れていないキャレット。空のマーカー対の間（`**|**`）だけは、その書式とみなす
+    const formats = [];
+    let outerStart = s;
+    let outerEnd = e;
+    while (isCaret) {
+      const marker = adjacentMarker(text, outerStart, -1);
+      const found = marker === adjacentMarker(text, outerEnd, 1) && outerStart - marker.length >= base
+        ? formatsOfMarker(marker) : null;
+      if (!found || found.some((f) => formats.includes(f))) break;
+      formats.push(...found);
+      outerStart -= marker.length;
+      outerEnd += marker.length;
+    }
+    return { outerStart, outerEnd, start: s, end: e, formats };
+  }
+
+  while (s < e && /\s/.test(text[s])) s++;
+  while (e > s && /\s/.test(text[e - 1])) e--;
+  const content = text.slice(s, e);
+  const core = peelDecorations(content);
+  if (core.formats.length > 0) {
+    return { outerStart: s, outerEnd: e, start: s + core.start, end: s + core.end, formats: core.formats };
+  }
+  const inner = decorationPieces(content).filter((p) => p.visibleText.trim() !== '');
+  const formats = INLINE_FORMATS.filter((f) => inner.length > 0 && inner.every((p) => p.formats.includes(f)));
+  return { outerStart: s, outerEnd: e, start: s, end: e, formats };
+}
+
+/** content の中にある format の装飾を外す。 */
+function stripInlineFormat(content, format) {
+  return decorationPieces(content).map(({ raw }) => {
+    const { start, end, formats } = peelDecorations(raw);
+    const inner = raw.slice(start, end);
+    const link = splitLink(inner);
+    let next = inner;
+    if (link) next = link.open + stripInlineFormat(link.label, format) + link.close;
+    else if (formats.length > 0 && !formats.includes('code')) next = stripInlineFormat(inner, format);
+    return wrapWithFormats(next, formats.filter((f) => f !== format)).text;
+  }).join('');
+}
+
+/** content を 1 組の記号で囲めないとき（端に別の `*` があると、つながって別の意味になる）のために、
+ * 中の装飾ごとに format を付ける。 */
+function distributeInlineFormat(content, format) {
+  return decorationPieces(content).map(({ raw }) => {
+    const [, before, body, after] = raw.match(/^(\s*)([\s\S]*?)(\s*)$/);
+    if (body === '') return raw;
+    const { start, end, formats } = peelDecorations(body);
+    if (formats.includes(format)) return raw;
+    const inner = stripInlineFormat(body.slice(start, end), format);
+    return before + wrapWithFormats(inner, [...formats, format]).text + after;
+  }).join('');
+}
+
+/** 行の、記号を除いて見えている文字。 */
+function visibleTextOf(text) {
+  return inlineSegments(text.slice(markerLength(text))).map((seg) => seg.visibleText).join('');
+}
+
+/**
+ * 選択（start === end ならキャレット）の format を付ける（on: true）・外す。キャレットが装飾の
+ * 中に無ければ、空のマーカー対を入れてその間に置く（⌘B と同じ）。
+ * Markdown で表せないとき（リンクを含む範囲をコードにする、隣の記号とつながって別の意味になる等）は、
+ * 本文を壊さないよう null を返す。
+ *
+ * @returns {{ text: string, start: number, end: number } | null} start/end は中身の新しい範囲
+ */
+function setInlineFormat(text, start, end, format, on) {
+  const at = inlineFormatsAt(text, start, end);
+  if (at.formats.includes(format) === on) return { text, start: at.start, end: at.end };
+  const isPeeled = at.outerStart !== at.start;
+  const content = text.slice(at.start, at.end);
+  const others = isPeeled ? at.formats.filter((f) => f !== format) : [];
+  const replace = (from, to, wrapped) => ({
+    text: text.slice(0, from) + wrapped.text + text.slice(to), start: from + wrapped.start, end: from + wrapped.end,
+  });
+  const plain = (s) => ({ text: s, start: 0, end: s.length });
+
+  if (content === '') return replace(at.outerStart, at.outerEnd, wrapWithFormats('', on ? [...others, format] : others));
+  const candidates = [];
+  if (!on) {
+    candidates.push(replace(at.outerStart, at.outerEnd, wrapWithFormats(isPeeled ? content : stripInlineFormat(content, format), others)));
+  } else if (format === 'code') {
+    if (/\]\(/.test(content)) return null;
+    const literal = inlineSegments(content).map((seg) => seg.visibleText).join('');
+    if (literal.includes('`')) return null;
+    candidates.push(replace(at.outerStart, at.outerEnd, wrapWithFormats(literal, [...others, format])));
+  } else {
+    const wrap = (from, to, inner) => replace(from, to, wrapWithFormats(stripInlineFormat(inner, format), [...others, format]));
+    candidates.push(wrap(at.outerStart, at.outerEnd, content));
+    // すぐ隣が同じ書式なら 1 つにつなげる（`**a**` の隣に `**b**` を置くと `****` になって崩れる）
+    const base = markerLength(text);
+    const pieces = decorationPieces(text.slice(base)).filter((p) => p.formats.includes(format));
+    const from = pieces.find((p) => p.end + base === at.outerStart)?.start ?? at.outerStart - base;
+    const to = pieces.find((p) => p.start + base === at.outerEnd)?.end ?? at.outerEnd - base;
+    if (others.length === 0) candidates.push(wrap(from + base, to + base, text.slice(from + base, to + base)));
+    candidates.push(replace(at.outerStart, at.outerEnd, plain(distributeInlineFormat(text.slice(at.outerStart, at.outerEnd), format))));
+  }
+  const visible = visibleTextOf(text);
+  return candidates.find((c) => visibleTextOf(c.text) === visible
+    && inlineFormatsAt(c.text, c.start, c.end).formats.includes(format) === on) ?? null;
+}
+
 // ── 画像記法 ──────────────────────────────────────────────
 // 画像パスの検証・alt/URL の無害化・data: URI のデコード・画像幅の書き換え。
 
@@ -689,6 +918,7 @@ if (typeof module !== 'undefined') {
     scanCodeSpans, rangeTouchesCodeSpan,
     inlineDecorationKeepRanges, deletionSurvivingFragment, widenRangeForEmptiedDecorations,
     resolveMarkerRun, toggleEmphasisMarkers, cycleMarkerRun,
+    INLINE_FORMATS, lineFormatOf, setLineFormat, inlineFormatsAt, setInlineFormat,
     isValidImageRelPath, rewriteImageWidth,
     stripFileExtension, formatDateForAlt, isGenericImageFileName, decideImageAlt,
     sanitizeAltText, sanitizeImageAlt, sanitizeUrl, isDataUri,

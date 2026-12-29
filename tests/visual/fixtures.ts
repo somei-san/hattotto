@@ -10,6 +10,7 @@ const DEFAULT_SETTINGS = {
   show_new_button: true,
   show_color_button: true,
   show_arrange_button: true,
+  show_format_bar: false,
   confirm_before_delete: true,
   show_tray_icon: true,
   language: "ja",

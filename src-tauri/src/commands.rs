@@ -5,7 +5,7 @@ use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
-use crate::context_menu::build_context_menu;
+use crate::context_menu::{build_context_menu, FormatState};
 use crate::i18n::{self, Msg};
 use crate::image_actions;
 use crate::model::{
@@ -482,6 +482,7 @@ pub(crate) fn update_settings(
     show_new_button: bool,
     show_color_button: bool,
     show_arrange_button: bool,
+    show_format_bar: bool,
     confirm_before_delete: bool,
     show_tray_icon: bool,
     language: LanguageSetting,
@@ -501,6 +502,7 @@ pub(crate) fn update_settings(
         settings.show_new_button = show_new_button;
         settings.show_color_button = show_color_button;
         settings.show_arrange_button = show_arrange_button;
+        settings.show_format_bar = show_format_bar;
         settings.confirm_before_delete = confirm_before_delete;
         settings.show_tray_icon = show_tray_icon;
         settings.language = language;
@@ -567,12 +569,14 @@ pub(crate) fn arrange_notes(app: AppHandle, window: WebviewWindow) {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Tauri コマンドは個別引数が JS キーに対応するため
 pub(crate) fn show_context_menu(
     id: String,
     is_pinned: bool,
     current_color: String,
     image_path: Option<String>,
     has_selection: bool,
+    format: FormatState,
     app: AppHandle,
     state: State<AppState>,
 ) {
@@ -596,6 +600,7 @@ pub(crate) fn show_context_menu(
         &current_color,
         validated_image_path.as_deref(),
         has_selection,
+        &format,
         lang,
     ) {
         log::error!("context menu error: {}", e);
