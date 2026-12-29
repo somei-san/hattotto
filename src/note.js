@@ -243,6 +243,8 @@ async function loadNote() {
   currentZoom = note.zoom ?? 100;
   applyZoom(currentZoom);
   if (!isPreview) playAppear();
+  // ユーザーが今作った付箋（window.rs の note_url が印を付ける）は、クリックなしで打てるようにする
+  if (params.get('new') === '1') placeCaretAtRaw(0, 0);
   // 透明の状態を一度描画させてから表示に切り替えないと、フェードインにならない
   if (isPreview) {
     const hold = params.get('hold') === '1';
@@ -1424,6 +1426,7 @@ function replaceContentKeepingSelection(content) {
   const prevLines = getLines();
   const image = selectedImage;
   const bounds = image ? null : focusedSelectionBounds();
+  const wholeNote = !!bounds && isWholeNoteRange(currentSelectionRange());
   const scrollTop = mdView.scrollTop;
   const moved = (point) => mapPosition(prevContent, content, point);
   const start = bounds && moved(bounds.start);
@@ -1443,6 +1446,9 @@ function replaceContentKeepingSelection(content) {
     if (getLines()[line] === prevLines[image.line]) selectImage(line, image.occurrence, image.relSrc);
   } else if (collapsed) {
     placeCaretAtRaw(start.line, start.col);
+  } else if (wholeNote && end.line === getLines().length - 1 && end.col === getLines()[end.line].length
+    && start.line === 0 && start.col === 0) {
+    selectWholeNote();
   } else if (bounds) {
     selectRawRange(start.line, start.col, end.line, end.col);
   }
@@ -1652,7 +1658,7 @@ mdView.addEventListener('keydown', (e) => {
 });
 
 /** 現在の選択から、挿入・置換の対象にする raw bounds を求める（判定フェーズ）。collapsed なら
- * collapsedBounds、非 collapsed なら resolveSelectionBounds。画像選択（selectImageRange が張った
+ * collapsedBounds、非 collapsed なら editBounds（1 行の中だけの選択では行頭マーカーを除く）。画像選択（selectImageRange が張った
  * Range）は selectionStillCoversSelectedImage で明示的に除外する。画像を消さずにその raw 位置へ
  * 文字だけ挿入する（画像は残ったまま隣に文字が入る）ような編集を許さないため、画像の置換は
  * Backspace/Delete（removeSelectedImage、確認ダイアログ・Rust 側のファイル削除込み）に委ねる。
@@ -1667,7 +1673,44 @@ function resolveEditableBounds() {
   if (range.collapsed) return collapsedBounds(range);
   const bounds = resolveSelectionBounds(range);
   if (!bounds || boundsAreDegenerate(bounds)) return null;
-  return bounds;
+  return editBounds(range, bounds);
+}
+
+/** 単一行選択の開始端を、行頭マーカーの後ろへ詰める。行またぎか、詰めた結果が空なら null。
+ * resolveSelectionBounds は内容の先頭から始まる選択を行頭（インデント・マーカー込み）まで広げる
+ * （コピーでマーカーごと取るため）が、マーカーは選択しても選ばれて見えない。そのまま編集に使うと、
+ * 見えていない `- ` 等まで消えたり、`[- item](url)` のようにラベルへ入ったりする（#131）。
+ * フェンス内容行は raw がそのまま見えているので詰めない（lineStartColumn が 0 を返す）。 */
+function singleLineContentBounds(bounds) {
+  const { start, end } = bounds;
+  if (start.line !== end.line) return null;
+  const col = Math.max(start.col, lineStartColumn(start.line));
+  if (col >= end.col) return null;
+  return { start: { line: start.line, col }, end };
+}
+
+/** range が付箋全体（selectAllNote が張る、mdView 自身を端に持つ Range）か。 */
+function isWholeNoteRange(range) {
+  return range.startContainer === mdView && range.endContainer === mdView
+    && range.startOffset === 0 && range.endOffset === mdView.childNodes.length;
+}
+
+/** 選択（resolveSelectionBounds の結果）を編集するときの範囲。1 行の中だけの選択では行頭マーカーを
+ * 残す。⌘A は記号も含めて全部選ぶ操作なので、1 行だけの付箋でも詰めない。 */
+function editBounds(range, bounds) {
+  if (isWholeNoteRange(range)) return bounds;
+  return singleLineContentBounds(bounds) ?? bounds;
+}
+
+/** ペーストで置き換える範囲。行の内容の先頭からの選択へ、行頭マーカーのある文字（行をコピーした
+ * もの等）を貼るときは、選択側のマーカーも置き換える（残すと `- - item` のように二重になる）。 */
+function pasteBounds(bounds, text) {
+  const { start, end } = bounds;
+  const isCaret = start.line === end.line && start.col === end.col;
+  if (isCaret || start.col !== lineStartColumn(start.line)) return bounds;
+  // markerLength は行頭の空白も数えるので、記号そのものがあるかを見る
+  if (markerLength(text.split('\n', 1)[0].trimStart()) === 0) return bounds;
+  return { start: { line: start.line, col: 0 }, end };
 }
 
 /** 打ち終えたチェックボックス記法（`- []`・`-[x]` 等）を `- [ ] `/`- [x] ` へ補完する。col は
@@ -1761,23 +1804,13 @@ function touchesCodeSpan(line, start, end) {
  * bounds（resolveEditableBounds の結果）の非 collapsed 選択を、包む/トグルの対象範囲
  * { line, start, end }（raw 列）へ正規化する。単一行以外・フェンス内容行・コードスパンの
  * 中身への選択・クランプ後に中身が空になる選択は null。
- *
- * resolveSelectionBounds は「選択開始点の可視オフセットが 0（行頭マーカー直後）」の選択を、
- * 削除範囲向けの仕様として start.col を行頭（マーカー込みの col 0）へ正規化する
- * （collapsedBounds が挿入位置向けにこの正規化を避けて resolveSelectionPoint を直接使っている
- * のと対になる仕様。resolveSelectionBounds 自身のコメント参照）。包む/トグルはマーカーの外側
- * だけを対象にしたいので、ここで lineStartColumn 未満に潜り込んだ分を内容の先頭へ押し戻す。
- * これをしないと
- * `- item` の "item" 選択 + `*` が `- *item*` ではなく `*- item*`（マーカーごと包む）に
- * なってしまう。
  */
 function wrappableLineRange(bounds) {
-  const { start, end } = bounds;
-  if (start.line !== end.line || start.col === end.col || isFenceContentLine(start.line)) return null;
-  const col = Math.max(start.col, lineStartColumn(start.line));
-  if (col >= end.col) return null;
-  if (touchesCodeSpan(start.line, col, end.col)) return null;
-  return { line: start.line, start: col, end: end.col };
+  const content = singleLineContentBounds(bounds);
+  if (!content || isFenceContentLine(content.start.line)) return null;
+  const { start, end } = content;
+  if (touchesCodeSpan(start.line, start.col, end.col)) return null;
+  return { line: start.line, start: start.col, end: end.col };
 }
 
 /** splice 前の rawContent を undo チェックポイントとして commit する。checkpointConversion と
@@ -1836,7 +1869,7 @@ function collapsedBounds(range) {
 // collapsed キャレットは装飾記法・行頭マーカーの内部を指せない（visibleOffsetFromRawOffset の
 // 境界規約）ため、col は常にマーカー長以上になる。非 collapsed（選択）経路はこの限りでない：
 // resolveSelectionBounds が「開始点の可視オフセットが 0（マーカー直後）」の選択を
-// マーカー込みの raw col 0 へ正規化するため、可視行頭を含む選択からの Enter では
+// マーカー込みの raw col 0 へ正規化するため、可視行頭を含む行またぎ選択（と ⌘A）からの Enter では
 // start.col がマーカー長を割り込み、splitLineAt の before にマーカーが残らない。
 //
 // 対応する閉じフェンスの無い ``` 行は常にリテラルのテキスト行として描画される
@@ -1896,8 +1929,10 @@ function splitLineAt(bounds, autoContinue) {
 
   const prefix = (autoContinue && !inFence) ? getAutoPrefix(merged) : null;
 
-  if (prefix !== null && isEmptyListItem(merged)) {
-    // 中身のないリスト項目 → プレフィックスを消して継続を打ち切る
+  const clearsItem = start.line === end.line && start.col !== end.col;
+  if (prefix !== null && !clearsItem && isEmptyListItem(merged)) {
+    // 中身のないリスト項目 → プレフィックスを消して継続を打ち切る。1 行の中で項目の内容を選んでの
+    // Enter は、内容を消したあとの改行なので、打ち切らずに次の項目へ進む
     lines.splice(start.line, end.line - start.line + 1, '');
     applyLines(lines, start.line, 0);
     return;
@@ -2122,7 +2157,9 @@ function resolveCompositionBounds() {
   const range = currentSelectionRange();
   if (!range) return null;
   try {
-    return range.collapsed ? collapsedBounds(range) : resolveSelectionBounds(range);
+    if (range.collapsed) return collapsedBounds(range);
+    const bounds = resolveSelectionBounds(range);
+    return bounds && editBounds(range, bounds);
   } catch (err) {
     console.error('composition bounds resolve failed:', err);
     return null;
@@ -2202,6 +2239,11 @@ function selectAllNote() {
   clearImageSelection();
   const lines = getLines();
   if (lines.length === 1 && lines[0] === '') return;
+  selectWholeNote();
+}
+
+/** 付箋全体を指す Range（isWholeNoteRange が真になる形）を張る。 */
+function selectWholeNote() {
   const range = document.createRange();
   range.selectNodeContents(mdView);
   const sel = window.getSelection();
@@ -2672,6 +2714,7 @@ function restoreNonCollapsedSelectionAfterRevealClear(sel) {
   const endPoint = resolveSelectionPoint(range.endContainer, range.endOffset, true);
   const degenerate = !!startPoint && !!endPoint
     && startPoint.line === endPoint.line && startPoint.col === endPoint.col;
+  const wholeNote = isWholeNoteRange(range);
   const nextHr = degenerate ? hrRevealLines : hrLineSetFromPoints(startPoint, endPoint);
   if (!revealState && fenceDraftLine === null && sameHrRevealLines(nextHr, hrRevealLines)) return;
   revealState = null;
@@ -2679,6 +2722,11 @@ function restoreNonCollapsedSelectionAfterRevealClear(sel) {
   hrRevealLines = nextHr;
   renderAll();
   if (degenerate) return; // DOM 選択には触れない（上記コメント参照）
+  if (wholeNote) {
+    // ⌘A の選択は、付箋全体を指す形のまま張り直す（editBounds が見分けるため）
+    selectWholeNote();
+    return;
+  }
   if (!startPoint || !endPoint) return;
   const startDom = domPointForRawPosition(startPoint.line, startPoint.col);
   const endDom = domPointForRawPosition(endPoint.line, endPoint.col);
@@ -3143,14 +3191,15 @@ function boundsAreDegenerate(bounds) {
 
 /** 現在の DOM 選択を削除/置換向けに判定する（判定フェーズ、resolveSelectionBounds 経由で
  * 例外を投げうる）。解決できない選択・退化した選択（可視範囲が空）では null。行またぎに限らず、
- * 非空の単一行選択も対象にする（「コピーされる範囲 = 削除される範囲」という設計）。 */
+ * 非空の単一行選択も対象にする。範囲はコピーと同じだが、単一行選択では行頭マーカーを残す
+ * （editBounds）。 */
 function resolveDeletableBounds() {
   const sel = window.getSelection();
   if (!sel.rangeCount) return null;
   const range = sel.getRangeAt(0);
   const bounds = resolveSelectionBounds(range);
   if (!bounds || boundsAreDegenerate(bounds)) return null;
-  return bounds;
+  return editBounds(range, bounds);
 }
 
 /** 行またぎ選択（生 Markdown の {start, end}）を insertedText で置き換える。start 行の手前と
@@ -3231,7 +3280,7 @@ function resolveCutSelection() {
   if (!mdView.contains(range.commonAncestorContainer)) return null;
   const bounds = resolveSelectionBounds(range);
   if (!bounds || boundsAreDegenerate(bounds)) return null;
-  return { range, bounds };
+  return { range, bounds: editBounds(range, bounds) };
 }
 
 document.addEventListener('cut', (e) => {
@@ -3241,8 +3290,9 @@ document.addEventListener('cut', (e) => {
     return;
   }
   // markdown-view の描画テキスト上の ⌘X。行またぎに限らず、退化していない選択（可視範囲が
-  // 空でない）ならすべて対象にする（コピーされる範囲 = 削除される範囲、という設計）。
-  // copy と同じ payload をクリップボードへ載せたうえで、コピーとは違い選択範囲を実際に削除する
+  // 空でない）ならすべて対象にする（クリップボードに載る範囲 = 削除される範囲、という設計。
+  // 単一行選択では行頭マーカーを残すので、⌘C と違いマーカーは載せない。貼り戻すと元に戻る）。
+  // copy と同じ形の payload をクリップボードへ載せたうえで、コピーとは違い選択範囲を実際に削除する
   // （copy イベントは選択を残すだけ）。判定フェーズ（resolveCutSelection）だけを try で保護する
   let resolved;
   try {
@@ -3278,7 +3328,7 @@ document.addEventListener('cut', (e) => {
  * （そのまま連結すると閉じフェンスの記法が壊れる）と、reveal 対象の再計算が働く。 */
 function applyResolvedPaste(bounds, snapshot, text) {
   if (rawContent === snapshot) {
-    commitSelectionReplacement(bounds, text);
+    commitSelectionReplacement(pasteBounds(bounds, text), text);
     return;
   }
   const lines = getLines();
@@ -3300,19 +3350,6 @@ async function pasteImageAtCaret(file, bounds) {
   applyResolvedPaste(bounds, snapshot, `![${alt}](${relPath})\n`);
 }
 
-/** URL ペーストでリンクにする範囲。単一行選択だけが対象で、行またぎなら null。
- * resolveSelectionBounds は内容の先頭から始まる選択を行頭（インデント・行頭マーカー込み）まで
- * 広げる（コピーでマーカーごと取るため）が、マーカーは描画に出ないので、そのままリンク化すると
- * 見えていない `- ` 等までラベルに入り `[- item](url)` で行の構造が壊れる（#131）。開始端を
- * マーカーの後ろへ詰め、見た目の選択とリンクの範囲を揃える。フェンス内容行は raw がそのまま
- * 見えているので詰めない（lineStartColumn が 0 を返す）。詰めた結果ラベルが空なら null。 */
-function linkLabelBounds(bounds) {
-  if (bounds.start.line !== bounds.end.line) return null;
-  const startCol = Math.max(bounds.start.col, lineStartColumn(bounds.start.line));
-  if (startCol >= bounds.end.col) return null;
-  return { start: { line: bounds.start.line, col: startCol }, end: bounds.end };
-}
-
 /**
  * paste イベントの内容を bounds（resolveEditableBounds の結果）へ合流させる。優先順位:
  * 1) 単一行選択 + プレーンテキストが裸 URL → `[選択テキスト](URL)` のリンク化
@@ -3325,7 +3362,7 @@ function linkLabelBounds(bounds) {
 function handlePaste(bounds, clipboardData) {
   const text = clipboardData.getData('text/plain');
   const url = text.trim();
-  const linkBounds = /^https?:\/\/\S+$/.test(url) && !url.includes(')') ? linkLabelBounds(bounds) : null;
+  const linkBounds = /^https?:\/\/\S+$/.test(url) && !url.includes(')') ? singleLineContentBounds(bounds) : null;
   if (linkBounds) {
     const label = getLines()[linkBounds.start.line].slice(linkBounds.start.col, linkBounds.end.col);
     commitSelectionReplacement(linkBounds, `[${sanitizeAltText(label)}](${url})`);
@@ -3350,7 +3387,7 @@ function handlePaste(bounds, clipboardData) {
       });
     return;
   }
-  commitSelectionReplacement(bounds, converted);
+  commitSelectionReplacement(pasteBounds(bounds, converted), converted);
 }
 
 document.addEventListener('paste', (e) => {

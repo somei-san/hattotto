@@ -507,7 +507,7 @@ pub(crate) fn create_note_with_window(
     anchor_label: Option<&str>,
 ) -> Note {
     let note = place_new_note(app, state, anchor_label, None);
-    open_note_window(app, &note);
+    open_note_window_as(app, &note, Opening::ByUser);
     let snapshot = {
         let mut notes = state.notes.recover();
         notes.push(note.clone());
@@ -532,7 +532,7 @@ pub(crate) fn add_note_with_window(
     snapshot.push(note.clone());
     save_notes(state, &snapshot)?;
     *state.notes.recover() = snapshot;
-    open_note_window_with_focus(app, &note, false);
+    open_note_window_as(app, &note, Opening::InBackground);
     Ok(())
 }
 
@@ -638,12 +638,33 @@ fn logical_rects(
 }
 
 pub(crate) fn open_note_window(app: &AppHandle, note: &Note) {
-    open_note_window_with_focus(app, note, true);
+    open_note_window_as(app, note, Opening::Existing);
 }
 
-fn open_note_window_with_focus(app: &AppHandle, note: &Note, focused: bool) {
+/// Why a note window is being opened.
+#[derive(Clone, Copy, PartialEq)]
+enum Opening {
+    /// The user just created the note: ready to type without a click.
+    ByUser,
+    /// A note that already existed (startup, restore from trash).
+    Existing,
+    /// Created through the CLI: doesn't take focus.
+    InBackground,
+}
+
+/// `new=1` tells note.js to place the caret in the note.
+fn note_url(id: &str, opening: Opening) -> String {
+    let new = if opening == Opening::ByUser {
+        "&new=1"
+    } else {
+        ""
+    };
+    format!("note.html?id={id}{new}")
+}
+
+fn open_note_window_as(app: &AppHandle, note: &Note, opening: Opening) {
     let label = format!("note-{}", note.id);
-    let url = format!("note.html?id={}", note.id);
+    let url = note_url(&note.id, opening);
 
     let (x, y) = clamp_to_screen(app, note.x, note.y);
     let win = match WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
@@ -654,7 +675,7 @@ fn open_note_window_with_focus(app: &AppHandle, note: &Note, focused: bool) {
         .decorations(false)
         .transparent(true)
         .always_on_top(note.pinned)
-        .focused(focused)
+        .focused(opening != Opening::InBackground)
         .accept_first_mouse(true)
         .visible(true)
         // Tauri の既定 drag-drop ハンドラは WKWebView 標準の HTML5 drag/drop を握りつぶし、
@@ -1113,6 +1134,13 @@ mod tests {
             w: 1920.0,
             h: 1080.0,
         }]
+    }
+
+    #[test]
+    fn only_notes_the_user_creates_get_the_caret() {
+        assert_eq!(note_url("a", Opening::ByUser), "note.html?id=a&new=1");
+        assert_eq!(note_url("a", Opening::Existing), "note.html?id=a");
+        assert_eq!(note_url("a", Opening::InBackground), "note.html?id=a");
     }
 
     #[test]
