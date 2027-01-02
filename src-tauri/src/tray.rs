@@ -28,8 +28,7 @@ pub(crate) fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let icon = tauri::include_image!("icons/tray.png");
 
     TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon)
-        .icon_as_template(true)
+        .icon_templated(icon)
         .menu(&menu)
         .tooltip(i18n::app_name(lang))
         .on_menu_event(|app, event| match event.id().as_ref() {
