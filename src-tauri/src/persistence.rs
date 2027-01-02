@@ -1376,6 +1376,7 @@ mod tests {
             show_new_button: true,
             show_color_button: true,
             show_arrange_button: true,
+            show_format_bar: true,
             confirm_before_delete: true,
             show_tray_icon: true,
             language: LanguageSetting::En,
@@ -1386,6 +1387,7 @@ mod tests {
         assert_eq!(loaded.default_color, "pink");
         assert_eq!(loaded.opacity, 80);
         assert!(!loaded.bring_all_to_front);
+        assert!(loaded.show_format_bar);
         assert!(loaded.confirm_before_delete);
         assert_eq!(loaded.language, LanguageSetting::En);
         assert_eq!(loaded.default_zoom, 130);

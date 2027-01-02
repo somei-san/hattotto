@@ -152,6 +152,37 @@
   .color-dot[data-color="purple"]  { background: var(--purple-bar); }
   .color-dot[data-color="gray"]    { background: var(--gray-bar); }
 
+  /* ── Format Bar ───────────────────────────────────── */
+  /* DOM では本文より前に置き、order で下に出す。本文の後ろに描画される要素があると、WebKit は
+     付箋の末尾までの選択（⌘A）のテキストに改行を 1 つ足してしまう */
+  .format-bar {
+    order: 1;
+    flex: none;
+    display: flex;
+    height: 30px;
+    background: var(--bar);
+    transition: background 0.3s ease;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .format-bar[hidden] { display: none; }
+  .format-bar::-webkit-scrollbar { display: none; }
+  .format-bar button {
+    flex: 1 0 30px;
+    border: none;
+    border-radius: 5px;
+    margin: 2px 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .format-bar button:hover { background: rgba(0,0,0,0.08); }
+  .format-bar button[aria-pressed="true"] { background: rgba(0,0,0,0.18); }
+  .format-bar button:disabled { opacity: 0.35; cursor: default; background: none; }
+
   /* ── Text Area ────────────────────────────────────── */
   .content {
     flex: 1;
@@ -469,6 +500,19 @@
       <div class="color-dot" data-color="pink" role="radio" aria-label="ピンク" aria-checked="false" tabindex="-1" data-i18n-aria-label="colorPink"></div>
       <div class="color-dot" data-color="purple" role="radio" aria-label="パープル" aria-checked="false" tabindex="-1" data-i18n-aria-label="colorPurple"></div>
       <div class="color-dot" data-color="gray" role="radio" aria-label="グレー" aria-checked="false" tabindex="-1" data-i18n-aria-label="colorGray"></div>
+    </div>
+
+    <!-- Format Bar（設定でオンにしたときだけ、操作中の付箋の下に出す） -->
+    <div class="format-bar" id="format-bar" role="toolbar" aria-label="書式" data-i18n-aria-label="formatBarAriaLabel" hidden>
+      <button type="button" tabindex="-1" data-format="heading" aria-pressed="false" title="見出し" aria-label="見出し" data-i18n-title="formatHeading" data-i18n-aria-label="formatHeading"><b>H</b></button>
+      <button type="button" tabindex="-1" data-format="bold" aria-pressed="false" title="太字" aria-label="太字" data-i18n-title="formatBold" data-i18n-aria-label="formatBold"><b>B</b></button>
+      <button type="button" tabindex="-1" data-format="italic" aria-pressed="false" title="斜体" aria-label="斜体" data-i18n-title="formatItalic" data-i18n-aria-label="formatItalic"><i>I</i></button>
+      <button type="button" tabindex="-1" data-format="strike" aria-pressed="false" title="取り消し線" aria-label="取り消し線" data-i18n-title="formatStrike" data-i18n-aria-label="formatStrike"><s>S</s></button>
+      <button type="button" tabindex="-1" data-format="bullet" aria-pressed="false" title="箇条書き" aria-label="箇条書き" data-i18n-title="formatBullet" data-i18n-aria-label="formatBullet">•</button>
+      <button type="button" tabindex="-1" data-format="check" aria-pressed="false" title="チェックボックス" aria-label="チェックボックス" data-i18n-title="formatCheck" data-i18n-aria-label="formatCheck">☑</button>
+      <button type="button" tabindex="-1" data-format="ordered" aria-pressed="false" title="番号リスト" aria-label="番号リスト" data-i18n-title="formatOrdered" data-i18n-aria-label="formatOrdered">1.</button>
+      <button type="button" tabindex="-1" data-format="quote" aria-pressed="false" title="引用" aria-label="引用" data-i18n-title="formatQuote" data-i18n-aria-label="formatQuote">❝</button>
+      <button type="button" tabindex="-1" data-format="code" aria-pressed="false" title="コード" aria-label="コード" data-i18n-title="formatCode" data-i18n-aria-label="formatCode">&lt;&gt;</button>
     </div>
 
     <!-- Content -->

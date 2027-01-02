@@ -139,6 +139,28 @@ test.describe("設定画面の dirty チェック", () => {
     await expect(page.locator("#save-btn")).toBeDisabled();
   });
 
+  test("書式バーのトグルを付けて保存 → update_settings と settings-changed に true が渡る", async ({ openSettings }) => {
+    const page = await openSettings();
+    await expect(page.locator("#show-format-bar-toggle")).not.toBeChecked();
+
+    await page.locator("#show-format-bar-toggle + .toggle-track").click();
+    await expect(page.locator("#save-btn")).toBeEnabled();
+    await page.click("#save-btn");
+
+    const calls = await page.evaluate(() => (window as any).__captured_invokes);
+    const call = calls.find((c: any) => c.cmd === "update_settings");
+    expect(call.args.showFormatBar).toBe(true);
+    const events = await page.evaluate(() => (window as any).__emitted_events);
+    const changed = events.find((e: any) => e.event === "settings-changed");
+    expect(changed.payload.show_format_bar).toBe(true);
+  });
+
+  test("show_format_bar: true を読む → トグルが付いた状態で表示される", async ({ openSettings }) => {
+    const page = await openSettings({ show_format_bar: true });
+    await expect(page.locator("#show-format-bar-toggle")).toBeChecked();
+    await expect(page.locator("#save-btn")).toBeDisabled();
+  });
+
   test("全項目を元に戻す → 保存ボタンが無効に戻る", async ({ openSettings }) => {
     const page = await openSettings();
 

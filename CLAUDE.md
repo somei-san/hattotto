@@ -80,10 +80,10 @@ HTML はマークアップと `<style>` だけを持ち、スクリプトは同�
 
 この読み込み順は `eslint.config.mjs` にも書いてある。各 `.js` の `globals` が「そのファイルより先に読まれるファイルの識別子」だけを持つので、`settings.js` から `renderMarkdown` を呼ぶような誤りは `no-undef` で落ちる。`<script>` の並びを変えたら設定側も直すこと。
 
-- `note.html` / `note.js` — 付箋ウィンドウ。常に Markdown を描画し、キャレットが装飾（太字・斜字・取り消し線・インラインコード・リンク）の中か境界にあるあいだだけ、その要素を生マーカー付きで表示する（以降この状態を「生表示」、コード上は reveal と呼ぶ）。見出し・リスト・引用の行頭マーカーは生表示の対象外。水平線だけは選択の端が乗っている行ごと生表示にする。ほかにリッチテキストペースト変換、カスタム右クリックメニュー、入力補助
-- `settings.html` / `settings.js` — 設定画面。デフォルトカラー / 透過度 / 新しい付箋のズーム / 表示ボタン制御（前面表示・ピン・新規・カラー・整列）/ 削除確認 / 言語 / 自動起動
+- `note.html` / `note.js` — 付箋ウィンドウ。常に Markdown を描画し、キャレットが装飾（太字・斜字・取り消し線・インラインコード・リンク）の中か境界にあるあいだだけ、その要素を生マーカー付きで表示する（以降この状態を「生表示」、コード上は reveal と呼ぶ）。見出し・リスト・引用の行頭マーカーは生表示の対象外。水平線だけは選択の端が乗っている行ごと生表示にする。ほかにリッチテキストペースト変換、カスタム右クリックメニュー、書式の付け外し（右クリックの「書式」と、設定で出す付箋の下の書式バーが `toggleFormat` を共有する）、入力補助
+- `settings.html` / `settings.js` — 設定画面。デフォルトカラー / 透過度 / 新しい付箋のズーム / 表示ボタン制御（前面表示・ピン・新規・カラー・整列）/ 書式バー / 削除確認 / 言語 / 自動起動
 - `trash.html` / `trash.js` — ゴミ箱ウィンドウ。削除した付箋の一覧・復元・全削除
-- `note-lines.js` — 付箋の編集で使う純粋関数（行頭マーカー長・リスト継続のプレフィックス・ブロック内オフセット・画像記法の検証と無害化・書記素分割）。DOM にもアプリの状態にも触らないので `tests/unit/` から `require` できる
+- `note-lines.js` — 付箋の編集で使う純粋関数（行頭マーカー長・リスト継続のプレフィックス・ブロック内オフセット・書式の付け外し・画像記法の検証と無害化・書記素分割）。DOM にもアプリの状態にも触らないので `tests/unit/` から `require` できる
 - `history.js` — 付箋の undo/redo 履歴（`createHistory`）と差分行検出（`firstDiffLine`）。DOM に触らないので `tests/unit/` から `require` できる。⌘Z/⌘⇧Z はネイティブメニュー（`src-tauri/src/menu.rs`）が拾い、`edit-history` イベント経由で `note.js` の `performUndo`/`performRedo` を呼ぶ
 - `merge.js` — CLI の編集と、付箋で保存前の入力を合わせる 3 方向マージ（`mergeContent`）と、合わせたあとのキャレット位置（`mapPosition`）。DOM に触らないので `tests/unit/` から `require` できる
 - `markdown.js` — Markdown レンダリング（`window.renderMarkdown`）。`note.js` の表示とテストで共有。`utils.js` の `escapeHtml()` に依存。各要素に `data-line`（フェンスは `data-line-end` も）を付け、ソース行と DOM 要素を対応づける
@@ -94,7 +94,7 @@ HTML はマークアップと `<style>` だけを持ち、スクリプトは同�
 ### データモデル
 （正確なフィールドは `src-tauri/src/model.rs` を参照）
 - `Note`: id, content, color, x, y, width, height, zoom, pinned, deleted_at
-- `Settings`: default_color, opacity, bring_all_to_front, show_pin_button, show_new_button, show_color_button, show_arrange_button, confirm_before_delete, show_tray_icon, language, default_zoom
+- `Settings`: default_color, opacity, bring_all_to_front, show_pin_button, show_new_button, show_color_button, show_arrange_button, show_format_bar, confirm_before_delete, show_tray_icon, language, default_zoom
 
 表示言語は `Settings.language`（`auto` / `ja` / `en`）で決まる。OS ロケールの解釈は Rust 側の `i18n::system_language()` に一本化されており、`get_settings` コマンドが `Settings` に `system_language`（`"ja"` / `"en"`）を添えて返す。フロントエンドは `navigator.language` を直接見ず、`I18N.resolve(language, systemLanguage)` にこの値を渡して `auto` を解決する。文言テーブルはネイティブ側 `src-tauri/src/i18n.rs` とフロントエンド側 `src/i18n.js` に分かれて存在する。
 

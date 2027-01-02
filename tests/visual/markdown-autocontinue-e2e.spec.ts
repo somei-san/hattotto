@@ -142,15 +142,13 @@ test.describe("Markdown autocontinue E2E", () => {
     expect(text).toContain("- \n- item");
   });
 
-  // resolveSelectionBounds は「選択の開始点の可視オフセットが 0（マーカー直後）」の非 collapsed
-  // 選択を、削除範囲としてマーカー込みの raw col 0 へ正規化する（backspaceAtLineStart 相当の
-  // 意図）。splitLineAt はこの正規化済み bounds をそのまま使うため、可視行頭を含む選択からの
-  // Enter は before にマーカーが残らず、getAutoPrefix も無マーカーの行と判定して継続しない
-  test("可視行頭を含む選択からの Enter → マーカーごと失われ、素の空行 2 つになる", async ({ openNote }) => {
+  // 1 行の中だけの選択では行頭マーカーを残す（note.js の editBounds）ため、内容を消したあとの
+  // 改行として次の項目へ進む。空の項目での Enter（継続の打ち切り）とは区別する
+  test("項目の内容をすべて選んで Enter → マーカーは残り、次の項目ができる", async ({ openNote }) => {
     const page = await openNote({ content: "- item" });
     await selectMarkdownRange(page, 0, 0, 0, "item".length); // マーカー直後〜"item" 末尾
     await page.keyboard.press("Enter");
-    expect(await getContent(page)).toBe("\n");
+    expect(await getContent(page)).toBe("- \n- ");
   });
 
   // ── フェンス内 Enter は素の改行のみ（自動継続なし） ─────────

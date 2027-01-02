@@ -1,5 +1,8 @@
 use tauri::image::Image;
-use tauri::menu::{ContextMenu, IconMenuItem, Menu, MenuItem, NativeIcon, PredefinedMenuItem};
+use tauri::menu::{
+    CheckMenuItem, ContextMenu, IconMenuItem, Menu, MenuItem, NativeIcon, PredefinedMenuItem,
+    Submenu,
+};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::{confirm_delete_if_needed, do_delete_note};
@@ -10,6 +13,28 @@ use crate::persistence::save_notes;
 use crate::window::{
     arrange_notes, create_note_with_window, open_settings_window, open_trash_window,
 };
+
+/// Entries of the "Format" submenu: the name note.js uses (`toggleFormat`) and its label.
+const FORMATS: &[(&str, Msg)] = &[
+    ("heading", Msg::FormatHeading),
+    ("bold", Msg::FormatBold),
+    ("italic", Msg::FormatItalic),
+    ("strike", Msg::FormatStrike),
+    ("bullet", Msg::FormatBullet),
+    ("check", Msg::FormatCheck),
+    ("ordered", Msg::FormatOrdered),
+    ("quote", Msg::FormatQuote),
+    ("code", Msg::FormatCode),
+];
+
+/// What the "Format" submenu shows for the text that was right-clicked.
+#[derive(serde::Deserialize)]
+pub(crate) struct FormatState {
+    /// Whether formatting applies there (not in a code block, on an image, or outside the text).
+    enabled: bool,
+    /// Formats already applied, shown with a check mark.
+    active: Vec<String>,
+}
 
 /// Generate a colored circle icon (16×16 RGBA) for context menu color items.
 fn color_circle(r: u8, g: u8, b: u8) -> Image<'static> {
@@ -33,6 +58,7 @@ fn color_circle(r: u8, g: u8, b: u8) -> Image<'static> {
 }
 
 /// Build and display the note context menu. Returns Err on menu construction failure.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_context_menu(
     app: &AppHandle,
     webview_win: &tauri::WebviewWindow,
@@ -40,6 +66,7 @@ pub(crate) fn build_context_menu(
     current_color: &str,
     image_path: Option<&str>,
     has_selection: bool,
+    format: &FormatState,
     lang: Lang,
 ) -> tauri::Result<()> {
     let color_items: Vec<IconMenuItem<tauri::Wry>> = COLOR_DEFS
@@ -104,6 +131,28 @@ pub(crate) fn build_context_menu(
             ))
         })
         .transpose()?;
+    let format_items = FORMATS
+        .iter()
+        .map(|(name, label)| {
+            CheckMenuItem::with_id(
+                app,
+                format!("ctx_format_{name}"),
+                i18n::text(lang, *label),
+                format.enabled,
+                format.active.iter().any(|f| f == name),
+                None::<&str>,
+            )
+        })
+        .collect::<tauri::Result<Vec<_>>>()?;
+    let format_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+        format_items.iter().map(|item| item as _).collect();
+    let format_menu = Submenu::with_items(
+        app,
+        i18n::text(lang, Msg::CtxFormat),
+        format.enabled,
+        &format_refs,
+    )?;
+    let sep_format = PredefinedMenuItem::separator(app)?;
     let sep0 = PredefinedMenuItem::separator(app)?;
     let pin_label = if is_pinned {
         Msg::CtxUnpin
@@ -193,7 +242,9 @@ pub(crate) fn build_context_menu(
         items.push(copy_image);
     }
     items.extend([
-        &sep0 as &dyn tauri::menu::IsMenuItem<tauri::Wry>,
+        &sep_format as &dyn tauri::menu::IsMenuItem<tauri::Wry>,
+        &format_menu,
+        &sep0,
         &pin,
         &sep1,
         &new_note,
@@ -297,6 +348,15 @@ pub(crate) fn handle_context_menu_event(app: &AppHandle, event_id: &str) {
         "ctx_copy_markdown" => {
             if let Some(w) = &win {
                 let _ = w.emit_to(w.label(), "ctx-copy-markdown", ());
+            }
+        }
+        _ if event_id.starts_with("ctx_format_") => {
+            let name = event_id.trim_start_matches("ctx_format_");
+            if !FORMATS.iter().any(|(f, _)| *f == name) {
+                return;
+            }
+            if let Some(w) = &win {
+                let _ = w.emit_to(w.label(), "ctx-format", name);
             }
         }
         _ if event_id.starts_with("ctx_color_") => {
